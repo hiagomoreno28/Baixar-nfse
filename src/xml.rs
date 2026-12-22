@@ -47,10 +47,7 @@ pub fn ler_nota(xml: &[u8]) -> Resultado<Nota> {
             ano: competencia.year(),
             mes: competencia.month(),
         },
-        prestador: filho(nfse, "emit")
-            .or_else(|| filho(dps, "prest"))
-            .map(pessoa)
-            .ok_or_else(|| falta("prestador"))?,
+        prestador: prestador(nfse, dps).ok_or_else(|| falta("prestador"))?,
         tomador: filho(dps, "toma").map(pessoa),
         intermediario: filho(dps, "interm").map(pessoa),
         descricao: ["xDescServ", "xInfComp"]
@@ -115,7 +112,7 @@ pub fn tipo_para(nota: &Nota, empresa: &Documento) -> Option<Tipo> {
 }
 
 /// O padrão é UTF-8. Se não for, trata como Latin-1, em que cada byte é um caractere.
-fn decodificar(xml: &[u8]) -> Cow<'_, str> {
+pub(crate) fn decodificar(xml: &[u8]) -> Cow<'_, str> {
     let xml = xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml);
     match std::str::from_utf8(xml) {
         Ok(texto) => Cow::Borrowed(texto),
@@ -123,19 +120,19 @@ fn decodificar(xml: &[u8]) -> Cow<'_, str> {
     }
 }
 
-fn abrir(texto: &str) -> Resultado<Document<'_>> {
+pub(crate) fn abrir(texto: &str) -> Resultado<Document<'_>> {
     Document::parse(texto).map_err(|_| Erro::XmlInvalido("o arquivo está malformado".into()))
 }
 
-fn falta(campo: &str) -> Erro {
+pub(crate) fn falta(campo: &str) -> Erro {
     Erro::XmlInvalido(format!("falta o campo {campo}"))
 }
 
-fn filho<'a, 'i>(no: Node<'a, 'i>, nome: &str) -> Option<Node<'a, 'i>> {
+pub(crate) fn filho<'a, 'i>(no: Node<'a, 'i>, nome: &str) -> Option<Node<'a, 'i>> {
     no.children().find(|n| n.tag_name().name() == nome)
 }
 
-fn descendente<'a, 'i>(no: Node<'a, 'i>, nome: &str) -> Option<Node<'a, 'i>> {
+pub(crate) fn descendente<'a, 'i>(no: Node<'a, 'i>, nome: &str) -> Option<Node<'a, 'i>> {
     no.descendants().find(|n| n.tag_name().name() == nome)
 }
 
@@ -154,6 +151,22 @@ fn data(no: Node<'_, '_>, nome: &str) -> Resultado<NaiveDate> {
     texto_de(no, nome)
         .and_then(|t| NaiveDate::parse_from_str(t.get(..10)?, "%Y-%m-%d").ok())
         .ok_or_else(|| falta(nome))
+}
+
+/// Quase sempre o prestador é o emitente, e só o grupo `emit` traz o nome dele. Quando a nota
+/// foi emitida pelo tomador ou pelo intermediário (`tpEmit` 2 ou 3), vale o grupo `prest`.
+fn prestador(nfse: Node<'_, '_>, dps: Node<'_, '_>) -> Option<Pessoa> {
+    let emitente = filho(nfse, "emit").map(pessoa);
+    let declarado = filho(dps, "prest").map(pessoa);
+    if emitido_pelo_prestador(dps) {
+        emitente.or(declarado)
+    } else {
+        declarado.or(emitente)
+    }
+}
+
+pub(crate) fn emitido_pelo_prestador(dps: Node<'_, '_>) -> bool {
+    !matches!(texto_de(dps, "tpEmit").as_deref(), Some("2" | "3"))
 }
 
 /// Só olha os filhos diretos, porque o endereço e outros grupos têm campos parecidos.
@@ -207,6 +220,21 @@ mod testes {
         assert_eq!(nota.federais.codigo_retencao, Some(3));
         assert_eq!(nota.total_retido, Some(Centavos(8_918)));
         assert_eq!(nota.valor_liquido, Some(Centavos(136_082)));
+    }
+
+    #[test]
+    fn nota_emitida_pelo_tomador_tem_o_prestador_certo() {
+        let xml = String::from_utf8_lossy(NOTA)
+            .replace("<tpEmit>1</tpEmit>", "<tpEmit>2</tpEmit>")
+            .replacen(
+                "<CNPJ>99999006000100</CNPJ>",
+                "<CNPJ>99999001000100</CNPJ>",
+                1,
+            );
+        let nota = ler_nota(xml.as_bytes()).unwrap();
+        assert_eq!(nota.prestador.documento.0, "99999006000100");
+        let padaria = Documento("99999001000100".into());
+        assert_eq!(tipo_para(&nota, &padaria), Some(Tipo::Tomada));
     }
 
     #[test]

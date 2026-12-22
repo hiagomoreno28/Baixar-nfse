@@ -23,8 +23,9 @@ pub enum Erro {
     },
     XmlInvalido(String),
     Arquivo(std::io::Error),
-    /// O PDF depende da etapa 3.
-    PdfIndisponivel,
+    /// O PDF usa Arial e Microsoft Sans Serif, que vêm com o Windows.
+    SemFontes,
+    PdfNaoGerado,
     /// Certificado e consulta usam o Windows.
     SoNoWindows,
 }
@@ -57,7 +58,8 @@ impl fmt::Display for Erro {
             }
             Erro::XmlInvalido(motivo) => write!(f, "Não foi possível ler o XML: {motivo}"),
             Erro::Arquivo(e) => write!(f, "Erro ao gravar ou ler arquivo: {e}"),
-            Erro::PdfIndisponivel => write!(f, "O programa ainda não gera o PDF."),
+            Erro::SemFontes => write!(f, "Faltam as fontes Arial ou Microsoft Sans Serif."),
+            Erro::PdfNaoGerado => write!(f, "Não foi possível montar o PDF."),
             Erro::SoNoWindows => write!(f, "Esta função só existe no Windows."),
         }
     }

@@ -2,10 +2,30 @@
 <!-- Nota fictícia. Nenhuma empresa, CNPJ ou chave daqui existe. -->
 <NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
   <infNFSe Id="NFS99999991299999006000100000000000051226110000005120">
+    <xLocEmi>Goiânia</xLocEmi>
+    <xLocPrestacao>Goiânia</xLocPrestacao>
     <nNFSe>512</nNFSe>
+    <cLocIncid>5208707</cLocIncid>
+    <xLocIncid>Goiânia</xLocIncid>
+    <xTribNac>Contabilidade, inclusive serviços técnicos e auxiliares.</xTribNac>
+    <ambGer>2</ambGer>
+    <cStat>100</cStat>
+    <dhProc>2026-12-02T09:31:07-03:00</dhProc>
     <emit>
       <CNPJ>99999006000100</CNPJ>
+      <IM>123456</IM>
       <xNome>Contábil Amostra S/S</xNome>
+      <enderNac>
+        <xLgr>Rua Fictícia</xLgr>
+        <nro>100</nro>
+        <xCpl>Sala 2</xCpl>
+        <xBairro>Centro</xBairro>
+        <cMun>5208707</cMun>
+        <UF>GO</UF>
+        <CEP>74000000</CEP>
+      </enderNac>
+      <fone>6233330000</fone>
+      <email>contato@amostra.example</email>
     </emit>
     <valores>
       <vBC>1450.00</vBC>
@@ -14,19 +34,74 @@
       <vTotalRet>89.18</vTotalRet>
       <vLiq>1360.82</vLiq>
     </valores>
+    <IBSCBS>
+      <cLocalidadeIncid>5208707</cLocalidadeIncid>
+      <xLocalidadeIncid>Goiânia</xLocalidadeIncid>
+      <valores>
+        <vBC>1368.07</vBC>
+        <uf>
+          <pIBSUF>0.10</pIBSUF>
+          <pRedAliqUF>30.00</pRedAliqUF>
+          <pAliqEfetUF>0.07</pAliqEfetUF>
+        </uf>
+        <mun>
+          <pIBSMun>0.00</pIBSMun>
+          <pRedAliqMun>30.00</pRedAliqMun>
+          <pAliqEfetMun>0.00</pAliqEfetMun>
+        </mun>
+        <fed>
+          <pCBS>0.90</pCBS>
+          <pRedAliqCBS>30.00</pRedAliqCBS>
+          <pAliqEfetCBS>0.63</pAliqEfetCBS>
+        </fed>
+      </valores>
+      <totCIBS>
+        <vTotNF>1360.82</vTotNF>
+        <gIBS>
+          <vIBSTot>0.96</vIBSTot>
+          <gIBSUFTot><vIBSUF>0.96</vIBSUF></gIBSUFTot>
+          <gIBSMunTot><vIBSMun>0.00</vIBSMun></gIBSMunTot>
+        </gIBS>
+        <gCBS><vCBS>8.62</vCBS></gCBS>
+      </totCIBS>
+    </IBSCBS>
     <DPS versao="1.01">
       <infDPS Id="DPS999999929999900600010000001000000000000512">
+        <tpAmb>1</tpAmb>
         <dhEmi>2026-12-02T09:30:00-03:00</dhEmi>
+        <serie>1</serie>
+        <nDPS>512</nDPS>
         <dCompet>2026-11-30</dCompet>
+        <tpEmit>1</tpEmit>
+        <finNFSe>0</finNFSe>
+        <indDest>0</indDest>
         <prest>
           <CNPJ>99999006000100</CNPJ>
+          <regTrib>
+            <opSimpNac>1</opSimpNac>
+            <regEspTrib>0</regEspTrib>
+          </regTrib>
         </prest>
         <toma>
           <CNPJ>99999001000100</CNPJ>
           <xNome>Padaria Modelo Ltda</xNome>
+          <end>
+            <endNac>
+              <cMun>5210000</cMun>
+              <CEP>75400000</CEP>
+            </endNac>
+            <xLgr>Avenida Inventada</xLgr>
+            <nro>200</nro>
+            <xBairro>Setor Exemplo</xBairro>
+          </end>
         </toma>
         <serv>
+          <locPrest>
+            <cLocPrestacao>5208707</cLocPrestacao>
+          </locPrest>
           <cServ>
+            <cTribNac>171901</cTribNac>
+            <cNBS>113022100</cNBS>
             <xDescServ>Honorários contábeis de novembro</xDescServ>
           </cServ>
           <infoCompl>
@@ -52,8 +127,24 @@
               <vRetIRRF>21.75</vRetIRRF>
               <vRetCSLL>67.43</vRetCSLL>
             </tribFed>
+            <totTrib>
+              <pTotTrib>
+                <pTotTribFed>13.45</pTotTribFed>
+                <pTotTribEst>0.00</pTotTribEst>
+                <pTotTribMun>2.00</pTotTribMun>
+              </pTotTrib>
+            </totTrib>
           </trib>
         </valores>
+        <IBSCBS>
+          <cIndOp>100301</cIndOp>
+          <valores>
+            <trib>
+              <CST>200</CST>
+              <cClassTrib>200052</cClassTrib>
+            </trib>
+          </valores>
+        </IBSCBS>
       </infDPS>
     </DPS>
   </infNFSe>

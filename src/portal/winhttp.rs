@@ -148,6 +148,8 @@ fn falha(e: windows::core::Error) -> Erro {
 }
 
 fn traduzir(codigo: HRESULT) -> Erro {
+    #[cfg(debug_assertions)]
+    eprintln!("WinHTTP: {codigo:?}");
     // O código do WinHTTP ocupa os 16 bits finais.
     match codigo.0 as u32 & 0xffff {
         ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED

@@ -40,7 +40,7 @@ fn importa_o_certificado_e_baixa_uma_nota() {
     let ocupado = portal.consultar(&certificado.cnpj, 99);
     assert!(
         matches!(&ocupado, Err(Erro::PortalPediuPausa(Some(e))) if *e == Duration::from_secs(7)),
-        "{ocupado:?}"
+        "{ocupado:?} {certificado:?}"
     );
 
     let principal = tempfile::tempdir().unwrap();

@@ -93,7 +93,7 @@ impl Cenario {
         let meios = Meios {
             gerar_pdf: &|_, situacao| {
                 if self.pdf_falha.get() {
-                    return Err(Erro::PdfIndisponivel);
+                    return Err(Erro::PdfNaoGerado);
                 }
                 Ok(format!("{situacao:?}").into_bytes())
             },
