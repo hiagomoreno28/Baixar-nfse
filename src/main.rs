@@ -1,0 +1,18 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use baixar_nfse::app::App;
+use eframe::egui;
+
+fn main() -> eframe::Result {
+    let opcoes = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([1200.0, 840.0])
+            .with_min_inner_size([900.0, 640.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Notas de serviço",
+        opcoes,
+        Box::new(|cc| Ok(Box::new(App::new(cc)))),
+    )
+}

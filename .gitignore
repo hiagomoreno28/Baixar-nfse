@@ -1,0 +1,20 @@
+/target/
+
+# Este repositório é público. Nada de cliente entra aqui.
+*.pfx
+*.p12
+*.pem
+*.key
+*.cer
+*.crt
+*.xml
+*.pdf
+*.xls
+*.xlsx
+*.csv
+*.env
+/dados/
+
+# Exceção: exemplos fictícios dos testes.
+!/tests/exemplos/*.xml
+!/tests/exemplos/*.csv
