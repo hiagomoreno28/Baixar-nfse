@@ -258,6 +258,19 @@ pub struct Nota {
     pub situacao: Situacao,
 }
 
+/// Espera a letra já em minúscula.
+pub(crate) fn sem_acento(letra: char) -> char {
+    match letra {
+        'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
+        'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' => 'i',
+        'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
+        'ú' | 'ù' | 'û' | 'ü' => 'u',
+        'ç' => 'c',
+        outra => outra,
+    }
+}
+
 #[cfg(test)]
 mod testes {
     use super::*;

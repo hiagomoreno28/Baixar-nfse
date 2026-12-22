@@ -44,14 +44,13 @@ fn empresa(app: &mut App, ui: &mut Ui) {
         ),
         None => (
             "Nenhuma empresa escolhida".into(),
-            "Escolha o certificado da empresa na janela do Windows.".into(),
+            "Escolha pelo certificado da empresa.".into(),
             "Escolher empresa",
         ),
     };
-    let livre = !app.escolhendo_empresa();
     let principal = app.empresa.is_none();
     let clicou = cartao_da_empresa(ui, &nome, &detalhe, |ui| {
-        let botao = Botao::novo(botao).ativo(livre);
+        let botao = Botao::novo(botao);
         // Sem empresa, este é o próximo passo.
         if principal { botao.principal() } else { botao }.mostrar(ui)
     });
@@ -115,7 +114,7 @@ fn escolhas(app: &mut App, ui: &mut Ui) {
             Arquivos::Xml => "Baixar XML",
             Arquivos::Pdf => "Baixar PDF",
         };
-        let pode = app.empresa.is_some() && !app.escolhendo_empresa();
+        let pode = app.empresa.is_some();
         let clicou = duas_pontas(
             ui,
             ALTURA_DO_BOTAO,

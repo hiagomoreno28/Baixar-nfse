@@ -19,7 +19,7 @@ use crate::modelo::{Arquivos, Competencia, FiltroNotas, Pessoa, Tipo};
 use crate::pastas;
 use crate::servicos::{DoWindows, Servicos};
 use crate::tarefa::{Tarefa, terminou};
-use crate::telas::{self, Tela, certificados::Importacao, notas::Visor};
+use crate::telas::{self, Tela, certificados::Importacao, escolher::Escolha, notas::Visor};
 use crate::tema::{self, Aparencia};
 
 pub struct App {
@@ -34,7 +34,7 @@ pub struct App {
 
     pub(crate) certificados: Resultado<Vec<Certificado>>,
     lendo_certificados: Option<Tarefa<Vec<Certificado>>>,
-    escolhendo_certificado: Option<Tarefa<Option<Certificado>>>,
+    pub(crate) escolha: Option<Escolha>,
     pub(crate) importacao: Option<Importacao>,
     escolhendo_pasta: Option<Tarefa<Option<PathBuf>>>,
 
@@ -181,7 +181,7 @@ impl App {
             configurando: false,
             certificados: Ok(Vec::new()),
             lendo_certificados: None,
-            escolhendo_certificado: None,
+            escolha: None,
             importacao: None,
             escolhendo_pasta: None,
             empresa: None,
@@ -292,17 +292,18 @@ impl App {
         }
     }
 
-    /// Abre a janela de escolha do próprio Windows.
+    /// Abre a lista de empresas. Lê de novo, porque um certificado pode ter sido instalado
+    /// com o programa aberto.
     pub(crate) fn trocar_empresa(&mut self, ctx: &Context) {
-        if self.escolhendo_certificado.is_none() {
-            let servicos = self.servicos.clone();
-            self.escolhendo_certificado =
-                Some(Tarefa::nova(ctx, move || servicos.escolher_certificado()));
-        }
+        self.escolha = Some(Escolha::default());
+        self.ler_certificados(ctx);
     }
 
-    pub(crate) fn escolhendo_empresa(&self) -> bool {
-        self.escolhendo_certificado.is_some()
+    pub(crate) fn escolheu_empresa(&mut self, ctx: &Context, certificado: Certificado) {
+        self.escolha = None;
+        self.empresa = Some(certificado);
+        self.nova_escolha();
+        self.mudou_a_escolha(ctx);
     }
 
     // ---- download
@@ -591,16 +592,6 @@ impl App {
     fn atualizar(&mut self, ctx: &Context) {
         if let Some(lidos) = terminou(&mut self.lendo_certificados) {
             self.certificados = lidos;
-        }
-        match terminou(&mut self.escolhendo_certificado) {
-            // Com um download em andamento, a empresa dele não muda.
-            Some(Ok(Some(certificado))) if self.download.is_none() => {
-                self.empresa = Some(certificado);
-                self.nova_escolha();
-                self.mudou_a_escolha(ctx);
-            }
-            Some(Err(e)) => self.errou("Não foi possível abrir os certificados", &e),
-            Some(Ok(_)) | None => {}
         }
         match terminou(&mut self.escolhendo_pasta) {
             Some(Ok(Some(pasta))) => telas::configuracao::escolheu(self, ctx, pasta),

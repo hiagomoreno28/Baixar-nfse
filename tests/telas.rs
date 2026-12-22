@@ -51,6 +51,7 @@ impl Pessoa {
         });
         pessoa.clicar("Salvar e começar");
         pessoa.clicar("Escolher empresa");
+        pessoa.escolher_a_padaria();
         pessoa.ver("Trocar empresa");
         pessoa
     }
@@ -82,6 +83,19 @@ impl Pessoa {
         self.janela.get_by_label(nome).click();
         self.janela.step();
         self.janela.step();
+    }
+
+    /// Pela lista de empresas, já aberta.
+    fn escolher_a_padaria(&mut self) {
+        self.ver("Padaria Modelo Ltda, 99.999.001/0001-00, ");
+        self.janela
+            .get_by_label_contains("Padaria Modelo Ltda, 99.999.001/0001-00, ")
+            .click();
+        self.ate("a lista fechar", |p| {
+            p.janela
+                .query_by_label_contains("em ordem alfabética")
+                .is_none()
+        });
     }
 
     fn tela(&self) -> Tela {
@@ -144,6 +158,7 @@ fn segunda_consulta_na_mesma_hora_avisa_o_intervalo() {
     p.ver("XMLs salvos");
     assert_eq!(contar(&p.servicos.principal(), "pdf"), 0);
     p.clicar("Baixar outra empresa");
+    p.escolher_a_padaria();
     p.ver("Últimos downloads");
     p.clicar("Baixar XML");
     p.ver("O Portal pede 1 hora de intervalo");
@@ -206,6 +221,41 @@ fn importacao_confere_a_senha_e_mostra_a_empresa() {
     p.ate("a janela fechar", |p| {
         p.janela.query_by_label("Importar certificado").is_none()
     });
+}
+
+#[test]
+fn lista_de_empresas_em_ordem_alfabetica_e_com_busca() {
+    let mut p = Pessoa::nova(|_| {});
+    p.clicar("Escolher pasta");
+    p.clicar("Salvar e começar");
+    p.clicar("Escolher empresa");
+    p.ver("Padaria Modelo Ltda, ");
+    let altura = |p: &Pessoa, nome: &str| p.janela.get_by_label_contains(nome).rect().min.y;
+    let clinica = altura(&p, "Clínica Fictícia S/S, ");
+    let oficina = altura(&p, "Oficina Exemplo Ltda, ");
+    let padaria = altura(&p, "Padaria Modelo Ltda, ");
+    assert!(clinica < oficina && oficina < padaria);
+    // O certificado dela venceu.
+    assert!(
+        p.janela
+            .query_by_label_contains("Transportes Teste ME, ")
+            .is_none()
+    );
+
+    // Na menor janela permitida, o botão ainda aparece.
+    p.janela.set_size(egui::vec2(900.0, 640.0));
+    p.janela.step();
+    p.janela.step();
+    assert!(p.janela.get_by_label("Cancelar").rect().max.y < 640.0);
+
+    p.janela.event(egui::Event::Text("clinica".into()));
+    p.ate("a busca", |p| {
+        p.janela
+            .query_by_label_contains("Padaria Modelo Ltda, ")
+            .is_none()
+    });
+    p.janela.key_press(egui::Key::Enter);
+    p.ver("99.999.003/0001-00, certificado válido até");
 }
 
 fn contar(pasta: &std::path::Path, extensao: &str) -> usize {
