@@ -1,0 +1,329 @@
+use std::cell::{Cell, RefCell};
+use std::sync::mpsc;
+
+use super::*;
+use crate::modelo::Documento;
+
+const NOTA: &str = include_str!("../../tests/exemplos/nota.xml");
+const CANCELAMENTO: &str = include_str!("../../tests/exemplos/cancelamento.xml");
+const CHAVE: &str = "99999991299999006000100000000000051226110000005120";
+
+const NOVEMBRO: Competencia = Competencia { ano: 2026, mes: 11 };
+
+/// Devolve até 2 documentos por consulta e falha nas vezes marcadas.
+struct PortalFalso {
+    documentos: RefCell<Vec<DocumentoBaixado>>,
+    falhas: Cell<u32>,
+    consultas: Cell<u32>,
+}
+
+impl Portal for PortalFalso {
+    fn consultar(&self, _: &Documento, nsu: u64) -> Resultado<Vec<DocumentoBaixado>> {
+        self.consultas.set(self.consultas.get() + 1);
+        if self.falhas.get() > 0 {
+            self.falhas.set(self.falhas.get() - 1);
+            return Err(Erro::PortalForaDoAr);
+        }
+        let documentos = self.documentos.borrow();
+        let novos = documentos.iter().filter(|d| d.nsu >= nsu);
+        Ok(novos.take(2).cloned().collect())
+    }
+}
+
+/// Chave com o final trocado, para haver notas diferentes.
+fn chave(fim: u32) -> String {
+    format!("{}{fim:03}", &CHAVE[..47])
+}
+
+fn nota(nsu: u64, fim: u32, competencia: &str) -> DocumentoBaixado {
+    let xml = NOTA
+        .replace(CHAVE, &chave(fim))
+        .replace("2026-11-30", competencia);
+    DocumentoBaixado {
+        nsu,
+        chave: chave(fim),
+        tipo: TipoDocumento::Nota,
+        xml: xml.into_bytes(),
+    }
+}
+
+fn cancelamento(nsu: u64, fim: u32) -> DocumentoBaixado {
+    DocumentoBaixado {
+        nsu,
+        chave: chave(fim),
+        tipo: TipoDocumento::Evento("CANCELAMENTO".into()),
+        xml: CANCELAMENTO.replace(CHAVE, &chave(fim)).into_bytes(),
+    }
+}
+
+struct Cenario {
+    principal: tempfile::TempDir,
+    portal: PortalFalso,
+    pedido: Pedido,
+    parar: AtomicBool,
+    pdf_falha: Cell<bool>,
+}
+
+impl Cenario {
+    fn novo(documentos: Vec<DocumentoBaixado>) -> Self {
+        let principal = tempfile::tempdir().unwrap();
+        Self {
+            pedido: Pedido {
+                pasta_principal: principal.path().into(),
+                empresa: Pessoa {
+                    documento: Documento("99999001000100".into()),
+                    nome: "Padaria Modelo Ltda".into(),
+                },
+                competencia: NOVEMBRO,
+                notas: FiltroNotas::Ambas,
+                arquivos: Arquivos::XmlEPdf,
+            },
+            principal,
+            portal: PortalFalso {
+                documentos: RefCell::new(documentos),
+                falhas: Cell::new(0),
+                consultas: Cell::new(0),
+            },
+            parar: AtomicBool::new(false),
+            pdf_falha: Cell::new(false),
+        }
+    }
+
+    fn baixar(&self) -> Resultado<Fim> {
+        let meios = Meios {
+            gerar_pdf: &|_, situacao| {
+                if self.pdf_falha.get() {
+                    return Err(Erro::PdfNaoGerado);
+                }
+                Ok(format!("{situacao:?}").into_bytes())
+            },
+            entre_consultas: Duration::ZERO,
+            espera: Duration::ZERO,
+        };
+        let (envia, _recebe) = mpsc::channel();
+        baixar_com(&meios, &self.portal, &self.pedido, &envia, &self.parar)
+    }
+
+    fn controle(&self) -> Controle {
+        controle::carregar(self.principal.path(), &self.pedido.empresa.documento).unwrap()
+    }
+
+    /// Como se a última consulta tivesse sido há mais de 1 hora.
+    fn passar_uma_hora(&self) {
+        let mut controle = self.controle();
+        controle.sem_novidade_em = Some(Local::now() - TimeDelta::minutes(61));
+        controle::salvar(
+            self.principal.path(),
+            &self.pedido.empresa.documento,
+            &controle,
+        )
+        .unwrap();
+    }
+
+    fn tomadas(&self, mes: &str) -> PathBuf {
+        self.principal
+            .path()
+            .join("Padaria Modelo Ltda - 99999001000100")
+            .join(mes)
+            .join("Tomadas")
+    }
+
+    fn arquivos(&self, mes: &str) -> Vec<String> {
+        let Ok(itens) = fs::read_dir(self.tomadas(mes)) else {
+            return vec![];
+        };
+        let mut nomes: Vec<_> = itens
+            .map(|i| i.unwrap().file_name().into_string().unwrap())
+            .collect();
+        nomes.sort();
+        nomes
+    }
+}
+
+/// Notas, chaves sem PDF, outros meses e não organizados.
+type Conclusao = (Vec<Nota>, Vec<String>, Vec<(Competencia, usize)>, usize);
+
+fn concluido(fim: Resultado<Fim>) -> Conclusao {
+    match fim.unwrap() {
+        Fim::Concluido {
+            notas,
+            chaves_sem_pdf,
+            outros_meses,
+            nao_organizados,
+        } => (notas, chaves_sem_pdf, outros_meses, nao_organizados),
+        outro => panic!("esperava Concluido, veio {outro:?}"),
+    }
+}
+
+#[test]
+fn separa_por_mes_e_nao_repete_nome() {
+    let c = Cenario::novo(vec![
+        nota(1, 1, "2026-11-30"),
+        nota(2, 2, "2026-11-30"),
+        nota(5, 3, "2026-10-31"),
+    ]);
+    let (notas, sem_pdf, outros, _) = concluido(c.baixar());
+    assert_eq!(notas.len(), 2);
+    assert!(sem_pdf.is_empty());
+    assert_eq!(outros, [(Competencia { ano: 2026, mes: 10 }, 1)]);
+    let sufixo = &chave(2)[42..];
+    let base = "NFSe 512 - Contábil Amostra S-S";
+    assert_eq!(
+        c.arquivos("2026-11"),
+        [
+            format!("{base} - {sufixo}.pdf"),
+            format!("{base} - {sufixo}.xml"),
+            format!("{base}.pdf"),
+            format!("{base}.xml"),
+        ]
+    );
+    assert_eq!(c.arquivos("2026-10").len(), 2);
+    assert_eq!(c.controle().ultimo_nsu, 5);
+    assert!(c.controle().pendentes.is_empty());
+}
+
+#[test]
+fn baixar_de_novo_nao_duplica_e_respeita_uma_hora() {
+    let c = Cenario::novo(vec![nota(1, 1, "2026-11-30"), nota(2, 2, "2026-11-30")]);
+    concluido(c.baixar());
+    let (antes, consultas) = (c.arquivos("2026-11"), c.portal.consultas.get());
+
+    assert!(matches!(c.baixar(), Ok(Fim::NenhumaNotaNova { .. })));
+    assert_eq!(c.portal.consultas.get(), consultas);
+
+    c.passar_uma_hora();
+    assert!(matches!(c.baixar(), Ok(Fim::NenhumaNotaNova { .. })));
+    assert_eq!(c.portal.consultas.get(), consultas + 1);
+    assert_eq!(c.arquivos("2026-11"), antes);
+}
+
+#[test]
+fn arquivo_apagado_volta_sem_consultar_o_portal() {
+    let c = Cenario::novo(vec![nota(1, 1, "2026-11-30")]);
+    concluido(c.baixar());
+    fs::remove_dir_all(c.tomadas("2026-11")).unwrap();
+    let consultas = c.portal.consultas.get();
+    assert_eq!(concluido(c.baixar()).0.len(), 1);
+    assert_eq!(c.arquivos("2026-11").len(), 2);
+    assert_eq!(c.portal.consultas.get(), consultas);
+}
+
+#[test]
+fn escolha_de_tipo_e_de_arquivos() {
+    let mut c = Cenario::novo(vec![nota(1, 1, "2026-11-30")]);
+    c.pedido.notas = FiltroNotas::Prestadas;
+    assert!(concluido(c.baixar()).0.is_empty());
+    assert!(c.arquivos("2026-11").is_empty());
+
+    c.pedido.notas = FiltroNotas::Tomadas;
+    c.pedido.arquivos = Arquivos::Pdf;
+    concluido(c.baixar());
+    assert_eq!(
+        c.arquivos("2026-11"),
+        ["NFSe 512 - Contábil Amostra S-S.pdf"]
+    );
+
+    c.pedido.arquivos = Arquivos::Xml;
+    concluido(c.baixar());
+    assert_eq!(c.arquivos("2026-11").len(), 2);
+}
+
+#[test]
+fn cancelamento_posterior_refaz_o_pdf() {
+    let c = Cenario::novo(vec![nota(1, 1, "2026-10-31")]);
+    concluido(c.baixar());
+    let pdf = c
+        .tomadas("2026-10")
+        .join("NFSe 512 - Contábil Amostra S-S.pdf");
+    assert_eq!(fs::read(&pdf).unwrap(), b"Normal");
+
+    c.portal.documentos.borrow_mut().push(cancelamento(2, 1));
+    c.passar_uma_hora();
+    let (_, _, outros, _) = concluido(c.baixar());
+    assert_eq!(fs::read(&pdf).unwrap(), b"Cancelada");
+    assert!(outros.is_empty(), "a nota não é nova");
+}
+
+#[test]
+fn cancelamento_que_chega_antes_da_nota_vale() {
+    let c = Cenario::novo(vec![cancelamento(1, 1), nota(2, 1, "2026-11-30")]);
+    assert_eq!(concluido(c.baixar()).0[0].situacao, Situacao::Cancelada);
+}
+
+#[test]
+fn queda_no_meio_nao_perde_nem_duplica() {
+    let c = Cenario::novo((1..=5).map(|n| nota(n, n as u32, "2026-10-31")).collect());
+    // O primeiro lote passa; depois o Portal cai até esgotar as tentativas.
+    struct Cai<'a>(&'a PortalFalso);
+    impl Portal for Cai<'_> {
+        fn consultar(&self, cnpj: &Documento, nsu: u64) -> Resultado<Vec<DocumentoBaixado>> {
+            if nsu > 2 {
+                return Err(Erro::PortalForaDoAr);
+            }
+            self.0.consultar(cnpj, nsu)
+        }
+    }
+    let meios = Meios {
+        gerar_pdf: &|_, _| Ok(vec![]),
+        entre_consultas: Duration::ZERO,
+        espera: Duration::ZERO,
+    };
+    let (envia, _recebe) = mpsc::channel();
+    let fim = baixar_com(&meios, &Cai(&c.portal), &c.pedido, &envia, &c.parar);
+    assert!(matches!(fim, Err(Erro::PortalForaDoAr)));
+    assert_eq!(c.controle().ultimo_nsu, 2);
+    assert_eq!(c.controle().pendentes.len(), 2);
+
+    let (_, _, outros, _) = concluido(c.baixar());
+    assert_eq!(outros, [(Competencia { ano: 2026, mes: 10 }, 5)]);
+    assert_eq!(c.arquivos("2026-10").len(), 10);
+}
+
+#[test]
+fn portal_que_volta_nao_interrompe() {
+    let c = Cenario::novo(vec![nota(1, 1, "2026-11-30")]);
+    c.portal.falhas.set(TENTATIVAS - 1);
+    assert_eq!(concluido(c.baixar()).0.len(), 1);
+}
+
+#[test]
+fn pdf_que_falha_mantem_o_xml_e_e_refeito() {
+    let c = Cenario::novo(vec![nota(1, 1, "2026-11-30")]);
+    c.pdf_falha.set(true);
+    assert_eq!(concluido(c.baixar()).1, [chave(1)]);
+    assert_eq!(c.arquivos("2026-11").len(), 1);
+    c.pdf_falha.set(false);
+    assert!(concluido(c.baixar()).1.is_empty());
+    assert_eq!(c.arquivos("2026-11").len(), 2);
+}
+
+#[test]
+fn documento_ilegivel_fica_guardado_e_nao_trava_a_empresa() {
+    let mut ruim = nota(1, 1, "2026-11-30");
+    ruim.xml = b"<nada/>".to_vec();
+    let c = Cenario::novo(vec![ruim, nota(2, 2, "2026-11-30")]);
+    let (notas, _, _, nao_organizados) = concluido(c.baixar());
+    assert_eq!((notas.len(), nao_organizados), (1, 1));
+    let pasta = controle::pasta(c.principal.path(), &c.pedido.empresa.documento);
+    assert!(pasta.join("nao-lidos").join("1.xml").exists());
+}
+
+#[test]
+fn parar_e_continuar_depois() {
+    let c = Cenario::novo(vec![nota(1, 1, "2026-11-30")]);
+    c.parar.store(true, Ordering::Relaxed);
+    assert!(matches!(c.baixar(), Ok(Fim::Parado)));
+    c.parar.store(false, Ordering::Relaxed);
+    assert_eq!(concluido(c.baixar()).0.len(), 1);
+}
+
+#[test]
+fn nao_consulta_sem_pasta_nem_com_empresa_em_uso() {
+    let mut c = Cenario::novo(vec![nota(1, 1, "2026-11-30")]);
+    let trava = controle::travar(c.principal.path(), &c.pedido.empresa.documento).unwrap();
+    assert!(matches!(c.baixar(), Err(Erro::EmpresaEmUso)));
+    drop(trava);
+    c.pedido.pasta_principal = c.principal.path().join("nao existe");
+    assert!(matches!(c.baixar(), Err(Erro::PastaInacessivel)));
+    assert_eq!(c.portal.consultas.get(), 0);
+}

@@ -49,7 +49,6 @@ fn nota() -> Nota {
 }
 
 #[test]
-#[ignore = "etapa 1"]
 fn avisa_certificado_a_30_dias_de_vencer() {
     let certificado = Certificado {
         empresa: "Clínica Fictícia S/S".into(),
@@ -66,7 +65,6 @@ fn avisa_certificado_a_30_dias_de_vencer() {
 }
 
 #[test]
-#[ignore = "etapa 2"]
 fn tipo_depende_da_posicao_da_empresa() {
     let nota = nota();
     let tipo = |cnpj: &str| xml::tipo_para(&nota, &Documento(cnpj.into()));
@@ -76,7 +74,6 @@ fn tipo_depende_da_posicao_da_empresa() {
 }
 
 #[test]
-#[ignore = "etapa 2"]
 fn nota_vai_para_a_pasta_do_mes_e_do_tipo() {
     let empresa = Path::new("Padaria Modelo Ltda - 99999001000100");
     let nota = nota();
@@ -87,7 +84,6 @@ fn nota_vai_para_a_pasta_do_mes_e_do_tipo() {
 }
 
 #[test]
-#[ignore = "etapa 2"]
 fn nome_do_arquivo_nao_tem_caractere_proibido() {
     let nome = pastas::nome_do_arquivo(&nota(), &Documento("99999001000100".into()));
     assert!(nome.starts_with("NFSe 512 - Contábil Amostra"));

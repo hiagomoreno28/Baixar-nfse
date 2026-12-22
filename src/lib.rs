@@ -1,6 +1,6 @@
 //! Baixa NFS-e do Portal Nacional e organiza por empresa e competência.
 //!
-//! Esqueleto: o que falta está marcado com `todo!()`. A ordem está em `CLAUDE.md`.
+//! O que falta está marcado com `todo!()`. A ordem está em `CLAUDE.md`.
 
 pub mod app;
 pub mod baixador;
