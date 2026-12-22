@@ -1,4 +1,4 @@
-//! O que cada etapa precisa cumprir. Tire o `#[ignore]` ao implementar.
+//! O que cada etapa precisa cumprir.
 //! Todas as empresas são fictícias.
 
 use std::path::Path;
@@ -91,7 +91,6 @@ fn nome_do_arquivo_nao_tem_caractere_proibido() {
 }
 
 #[test]
-#[ignore = "etapa 5"]
 fn separa_contribuicoes_que_vieram_somadas() {
     let retencoes = retencoes::da_nota(&nota());
     assert_eq!(retencoes.iss, None);
@@ -107,7 +106,6 @@ fn separa_contribuicoes_que_vieram_somadas() {
 }
 
 #[test]
-#[ignore = "etapa 5"]
 fn mostra_a_soma_quando_as_aliquotas_nao_batem() {
     let mut nota = nota();
     nota.federais.ret_csll = Some(Centavos(5_000));
@@ -118,7 +116,6 @@ fn mostra_a_soma_quando_as_aliquotas_nao_batem() {
 }
 
 #[test]
-#[ignore = "etapa 5"]
 fn numero_com_ano_equivale_ao_sequencial() {
     assert!(dominio::mesmo_numero("2026000000041", "41"));
     assert!(dominio::mesmo_numero("000512", "512"));

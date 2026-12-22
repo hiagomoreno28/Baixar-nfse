@@ -46,10 +46,18 @@ pub enum Andamento {
         total: usize,
         da_competencia: usize,
     },
-    XmlsGuardados,
+    /// Notas da competência na pasta da empresa, e quantas novas foram para outros meses.
+    XmlsGuardados {
+        prestadas: usize,
+        tomadas: usize,
+        intermediadas: usize,
+        outros_meses: usize,
+    },
     GerandoPdf {
         feitos: usize,
         total: usize,
+        /// `NFSe 418 - Oficina Exemplo`, a que está sendo feita.
+        nome: String,
     },
 }
 
@@ -147,7 +155,6 @@ impl Download<'_> {
         if self.liberado_em().is_none() && !self.consultar_tudo()? {
             return Ok(Fim::Parado);
         }
-        self.avisar(Andamento::XmlsGuardados);
         self.organizar()
     }
 
@@ -297,6 +304,7 @@ impl Download<'_> {
 
         let mut criou = false;
         let mut outros_meses = BTreeMap::<Competencia, usize>::new();
+        let (mut prestadas, mut tomadas, mut intermediadas) = (0, 0, 0);
         let mut sem_pdf_ainda = Vec::new();
         for leitura in &leituras {
             let chave = &leitura.nota.chave;
@@ -304,9 +312,13 @@ impl Download<'_> {
                 self.controle.pendentes.remove(chave);
                 continue;
             }
-            if leitura.nota.competencia != self.pedido.competencia
-                && !self.controle.gravadas.contains_key(chave)
-            {
+            if leitura.nota.competencia == self.pedido.competencia {
+                match leitura.tipo {
+                    Tipo::Prestada => prestadas += 1,
+                    Tipo::Tomada => tomadas += 1,
+                    Tipo::Intermediada => intermediadas += 1,
+                }
+            } else if !self.controle.gravadas.contains_key(chave) {
                 *outros_meses.entry(leitura.nota.competencia).or_default() += 1;
             }
             let caminho = self.caminho(&empresa, leitura);
@@ -322,6 +334,12 @@ impl Download<'_> {
         }
         // Os nomes escolhidos ficam anotados antes da parte demorada.
         self.salvar()?;
+        self.avisar(Andamento::XmlsGuardados {
+            prestadas,
+            tomadas,
+            intermediadas,
+            outros_meses: outros_meses.values().sum(),
+        });
 
         let total = sem_pdf_ainda.len();
         let mut chaves_sem_pdf = Vec::new();
@@ -330,7 +348,12 @@ impl Download<'_> {
                 self.salvar()?;
                 return Ok(Fim::Parado);
             }
-            self.avisar(Andamento::GerandoPdf { feitos, total });
+            let nome = destino.file_stem().unwrap_or_default();
+            self.avisar(Andamento::GerandoPdf {
+                feitos,
+                total,
+                nome: nome.to_string_lossy().into_owned(),
+            });
             let situacao = leitura.nota.situacao;
             let gerado = (self.meios.gerar_pdf)(&leitura.xml, situacao)
                 .and_then(|pdf| gravar(&destino, &pdf));
@@ -350,6 +373,7 @@ impl Download<'_> {
             self.avisar(Andamento::GerandoPdf {
                 feitos: total,
                 total,
+                nome: String::new(),
             });
         }
         self.salvar()?;
@@ -376,20 +400,16 @@ impl Download<'_> {
     /// As pendentes de qualquer mês e todas as guardadas da competência pedida.
     fn a_organizar(&self) -> Resultado<BTreeMap<String, Competencia>> {
         let mut chaves = self.controle.pendentes.clone();
-        let competencia = self.pedido.competencia;
-        let exemplo = self.guardado(competencia, "");
-        let pasta = exemplo.parent().unwrap_or(Path::new(""));
-        let itens = match fs::read_dir(pasta) {
-            Ok(itens) => itens,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(chaves),
-            Err(e) => return Err(e.into()),
-        };
-        for item in itens {
-            let caminho = item?.path();
-            if caminho.extension().is_some_and(|e| e == "xml")
-                && let Some(chave) = caminho.file_stem().and_then(|n| n.to_str())
-            {
-                chaves.insert(chave.to_string(), competencia);
+        let Pedido {
+            pasta_principal,
+            empresa,
+            competencia,
+            ..
+        } = self.pedido;
+        for caminho in controle::xmls_guardados(pasta_principal, &empresa.documento, *competencia)?
+        {
+            if let Some(chave) = caminho.file_stem().and_then(|n| n.to_str()) {
+                chaves.insert(chave.to_string(), *competencia);
             }
         }
         Ok(chaves)

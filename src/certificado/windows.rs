@@ -7,6 +7,7 @@ use chrono::{DateTime, Local, NaiveDate, Utc};
 use windows::Win32::Foundation::{ERROR_INVALID_PASSWORD, FILETIME};
 use windows::Win32::Security::Cryptography::UI::CryptUIDlgSelectCertificateFromStore;
 use windows::Win32::Security::Cryptography::*;
+use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::core::{PCWSTR, w};
 
 use super::{Certificado, Validade, identificar};
@@ -108,7 +109,8 @@ pub fn escolher() -> Resultado<Option<Certificado>> {
     let escolhido = unsafe {
         CryptUIDlgSelectCertificateFromStore(
             servem.0,
-            None,
+            // A janela do programa, onde a pessoa acabou de clicar: a escolha fica na frente.
+            Some(GetForegroundWindow()),
             w!("Escolher certificado"),
             w!("Selecione o certificado da empresa."),
             0,
@@ -124,10 +126,22 @@ pub fn escolher() -> Resultado<Option<Certificado>> {
     certificado.map(Some).ok_or(Erro::CertificadoInvalido)
 }
 
+pub fn conferir(arquivo: &Path, senha: &str) -> Resultado<Certificado> {
+    com_senha(arquivo, senha, conferir_conteudo)
+}
+
 pub fn importar(arquivo: &Path, senha: &str) -> Resultado<Certificado> {
+    com_senha(arquivo, senha, importar_conteudo)
+}
+
+fn com_senha(
+    arquivo: &Path,
+    senha: &str,
+    usar: impl FnOnce(&mut [u8], &[u16]) -> Resultado<Certificado>,
+) -> Resultado<Certificado> {
     let mut conteudo = std::fs::read(arquivo)?;
     let mut senha: Vec<u16> = senha.encode_utf16().chain([0]).collect();
-    let resultado = importar_conteudo(&mut conteudo, &senha);
+    let resultado = usar(&mut conteudo, &senha);
     for letra in &mut senha {
         // Escrita que o compilador não pode descartar, para a senha sair da memória.
         unsafe { std::ptr::write_volatile(letra, 0) };
@@ -135,17 +149,21 @@ pub fn importar(arquivo: &Path, senha: &str) -> Resultado<Certificado> {
     resultado
 }
 
-fn importar_conteudo(conteudo: &mut [u8], senha: &[u16]) -> Resultado<Certificado> {
-    // Primeiro só confere, sem gravar a chave: arquivo recusado não deixa rastro no Windows.
-    let conferencia = abrir_pfx(conteudo, senha, PKCS12_NO_PERSIST_KEY)?;
-    let certificado = conferencia
+/// Abre sem gravar a chave: arquivo recusado não deixa rastro no Windows.
+fn conferir_conteudo(conteudo: &mut [u8], senha: &[u16]) -> Resultado<Certificado> {
+    let aberto = abrir_pfx(conteudo, senha, PKCS12_NO_PERSIST_KEY)?;
+    let certificado = aberto
         .contextos()
         .find_map(ler)
         .ok_or(Erro::CertificadoInvalido)?;
     if certificado.validade_em(Local::now().date_naive()) == Validade::Vencido {
         return Err(Erro::CertificadoInvalido);
     }
-    drop(conferencia);
+    Ok(certificado)
+}
+
+fn importar_conteudo(conteudo: &mut [u8], senha: &[u16]) -> Resultado<Certificado> {
+    let certificado = conferir_conteudo(conteudo, senha)?;
 
     // Sem CRYPT_EXPORTABLE, o Windows não deixa a chave sair depois. Não junte
     // PKCS12_ALLOW_OVERWRITE_KEY com PKCS12_PREFER_CNG_KSP: a importação dá certo, mas o

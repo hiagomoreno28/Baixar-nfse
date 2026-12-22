@@ -7,7 +7,9 @@ fn main() -> eframe::Result {
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1200.0, 840.0])
-            .with_min_inner_size([900.0, 640.0]),
+            .with_min_inner_size([900.0, 640.0])
+            // A barra de título é do programa, com o menu dentro.
+            .with_decorations(false),
         ..Default::default()
     };
     eframe::run_native(

@@ -1,36 +1,661 @@
-//! Janela principal: menu e troca de telas.
+//! Janela principal: o que está aberto, o que está em andamento e a troca de telas.
 
-use eframe::egui;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::Duration;
 
-use crate::telas::{self, Tela};
-use crate::tema::Aparencia;
+use chrono::Local;
+use eframe::egui::{self, Context};
 
-#[derive(Default)]
+use crate::acervo::{self, Guardada};
+use crate::baixador::{self, Andamento, Fim, Pedido};
+use crate::certificado::Certificado;
+use crate::config::{Config, UltimoDownload};
+use crate::dominio::{self, Lancamento, Linha};
+use crate::erro::{Erro, Resultado};
+use crate::modelo::{Arquivos, Competencia, FiltroNotas, Pessoa, Tipo};
+use crate::pastas;
+use crate::servicos::{DoWindows, Servicos};
+use crate::tarefa::{Tarefa, terminou};
+use crate::telas::{self, Tela, certificados::Importacao, notas::Visor};
+use crate::tema::{self, Aparencia};
+
 pub struct App {
-    tela: Tela,
+    pub(crate) servicos: Arc<dyn Servicos>,
+    pub(crate) config: Config,
+    pub tela: Tela,
+    /// Tela que o menu Baixar abre: a escolha, o download em andamento ou o resultado dele.
+    etapa: Tela,
+    pub(crate) aviso: Option<Aviso>,
+    /// Primeira vez, com a pasta já escolhida e a pessoa ainda na tela de configuração.
+    pub(crate) configurando: bool,
+
+    pub(crate) certificados: Resultado<Vec<Certificado>>,
+    lendo_certificados: Option<Tarefa<Vec<Certificado>>>,
+    escolhendo_certificado: Option<Tarefa<Option<Certificado>>>,
+    pub(crate) importacao: Option<Importacao>,
+    escolhendo_pasta: Option<Tarefa<Option<PathBuf>>>,
+
+    pub(crate) empresa: Option<Certificado>,
+    pub(crate) competencia: Competencia,
+    pub(crate) filtro: FiltroNotas,
+    pub(crate) arquivos: Arquivos,
+    /// Pasta do mês, para mostrar antes de baixar. Procurar a da empresa lê o disco.
+    pub(crate) destino: Option<PathBuf>,
+    achando_destino: Option<Tarefa<PathBuf>>,
+    pub(crate) download: Option<Download>,
+    pub(crate) resultado: Option<Concluido>,
+
+    /// Empresa e mês das telas Notas baixadas e Comparar com o Domínio.
+    pub(crate) vista: Option<Vista>,
+    pub(crate) notas: Vec<Guardada>,
+    lendo_notas: Option<Tarefa<Vec<Guardada>>>,
+    pub(crate) visor: Visor,
+    pub(crate) comparacao: Option<Comparada>,
+    lendo_relatorio: Option<Tarefa<Option<Relatorio>>>,
+    trabalhando: Option<Tarefa<()>>,
+}
+
+/// Nome do arquivo e o que ele trouxe.
+type Relatorio = (String, Vec<Lancamento>);
+
+#[derive(Debug, Clone)]
+pub struct Aviso {
+    pub erro: bool,
+    pub titulo: String,
+    pub detalhe: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Vista {
+    pub empresa: Pessoa,
+    pub competencia: Competencia,
+}
+
+pub(crate) struct Comparada {
+    pub arquivo: String,
+    pub tomadas: usize,
+    pub linhas: Vec<Linha>,
+}
+
+/// Download em andamento, com o que já se sabe de cada etapa.
+pub(crate) struct Download {
+    pub pedido: Pedido,
+    pub certificado: Certificado,
+    pub conectado: bool,
+    /// Quando o Portal pediu para esperar.
+    pub espera: Option<Duration>,
+    /// Novas e, dessas, as da competência.
+    pub baixadas: Option<(usize, usize)>,
+    pub guardados: Option<Guardados>,
+    pub pdfs: Option<(usize, usize, String)>,
+    andamento: Receiver<Andamento>,
+    parar: Arc<AtomicBool>,
+    fim: Option<Tarefa<Fim>>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Guardados {
+    pub prestadas: usize,
+    pub tomadas: usize,
+    pub intermediadas: usize,
+    pub outros_meses: usize,
+}
+
+/// O que a tela Resultado mostra, ou a hora em que o Portal libera nova consulta.
+pub(crate) struct Concluido {
+    pub pedido: Pedido,
+    pub certificado: Certificado,
+    pub fim: Fim,
+}
+
+impl Download {
+    pub fn parando(&self) -> bool {
+        self.parar.load(Ordering::Relaxed)
+    }
+
+    fn receber(&mut self) {
+        while let Ok(novidade) = self.andamento.try_recv() {
+            self.espera = None;
+            match novidade {
+                Andamento::Conectado => self.conectado = true,
+                Andamento::Aguardando { espera } => self.espera = Some(espera),
+                Andamento::NotasBaixadas {
+                    total,
+                    da_competencia,
+                } => self.baixadas = Some((total, da_competencia)),
+                Andamento::XmlsGuardados {
+                    prestadas,
+                    tomadas,
+                    intermediadas,
+                    outros_meses,
+                } => {
+                    self.guardados = Some(Guardados {
+                        prestadas,
+                        tomadas,
+                        intermediadas,
+                        outros_meses,
+                    });
+                }
+                Andamento::GerandoPdf {
+                    feitos,
+                    total,
+                    nome,
+                } => self.pdfs = Some((feitos, total, nome)),
+            }
+        }
+    }
 }
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        // Na etapa 4, vem de `Config::carregar`.
-        Aparencia::default().aplicar(&cc.egui_ctx);
-        Self::default()
+        Self::com(&cc.egui_ctx, Arc::new(DoWindows))
     }
+
+    /// Com outros serviços no lugar dos do Windows, para testes e demonstração.
+    pub fn com(ctx: &Context, servicos: Arc<dyn Servicos>) -> Self {
+        let (config, aviso) = match Config::carregar(&servicos.config()) {
+            Ok(config) => (config, None),
+            Err(_) => (
+                Config::default(),
+                Some(Aviso {
+                    erro: true,
+                    titulo: "Não foi possível ler as suas preferências".into(),
+                    detalhe: "Escolha de novo a pasta principal. As notas baixadas continuam lá."
+                        .into(),
+                }),
+            ),
+        };
+        tema::instalar_letras(ctx);
+        config.aparencia.aplicar(ctx);
+        let mut app = Self {
+            tela: if config.pasta_principal.is_some() {
+                Tela::Baixar
+            } else {
+                Tela::Configuracao
+            },
+            etapa: Tela::Baixar,
+            aviso,
+            configurando: false,
+            certificados: Ok(Vec::new()),
+            lendo_certificados: None,
+            escolhendo_certificado: None,
+            importacao: None,
+            escolhendo_pasta: None,
+            empresa: None,
+            // Quem baixa costuma fechar o mês que passou.
+            competencia: Competencia::de(Local::now().date_naive()).anterior(),
+            filtro: FiltroNotas::default(),
+            arquivos: Arquivos::default(),
+            destino: None,
+            achando_destino: None,
+            download: None,
+            resultado: None,
+            vista: None,
+            notas: Vec::new(),
+            lendo_notas: None,
+            visor: Visor::default(),
+            comparacao: None,
+            lendo_relatorio: None,
+            trabalhando: None,
+            config,
+            servicos,
+        };
+        app.ler_certificados(ctx);
+        app
+    }
+
+    pub fn desenhar(&mut self, ui: &mut egui::Ui) {
+        self.atualizar(ui.ctx());
+        telas::janela(self, ui);
+    }
+
+    // ---- navegação
+
+    /// Item do menu.
+    pub(crate) fn ir_para(&mut self, ctx: &Context, tela: Tela) {
+        self.aviso = None;
+        self.tela = if tela == Tela::Baixar {
+            self.etapa
+        } else {
+            tela
+        };
+        match self.tela {
+            Tela::Notas => self.ler_notas(ctx),
+            Tela::Certificados | Tela::Configuracao => self.ler_certificados(ctx),
+            _ => {}
+        }
+    }
+
+    /// Volta à escolha de empresa e mês, deixando o resultado para trás.
+    pub(crate) fn nova_escolha(&mut self) {
+        self.aviso = None;
+        self.resultado = None;
+        self.etapa = Tela::Baixar;
+        self.tela = Tela::Baixar;
+    }
+
+    pub(crate) fn primeira_vez(&self) -> bool {
+        self.config.pasta_principal.is_none()
+    }
+
+    pub(crate) fn ocupado(&self) -> bool {
+        self.trabalhando.is_some()
+    }
+
+    pub(crate) fn lendo_notas(&self) -> bool {
+        self.lendo_notas.is_some()
+    }
+
+    fn errou(&mut self, titulo: &str, erro: &Erro) {
+        self.aviso = Some(Aviso {
+            erro: true,
+            titulo: titulo.into(),
+            detalhe: erro.to_string(),
+        });
+    }
+
+    // ---- preferências
+
+    pub(crate) fn trocar_aparencia(&mut self, ctx: &Context, aparencia: Aparencia) {
+        self.config.aparencia = aparencia;
+        aparencia.aplicar(ctx);
+        self.salvar_config();
+    }
+
+    pub(crate) fn escolher_pasta(&mut self, ctx: &Context) {
+        if self.escolhendo_pasta.is_none() {
+            let servicos = self.servicos.clone();
+            self.escolhendo_pasta = Some(Tarefa::nova(ctx, move || Ok(servicos.escolher_pasta())));
+        }
+    }
+
+    pub(crate) fn salvar_config(&mut self) {
+        // Na primeira vez, só grava quando a pasta já foi escolhida.
+        if self.primeira_vez() {
+            return;
+        }
+        if let Err(e) = self.config.salvar(&self.servicos.config()) {
+            self.errou("Não foi possível salvar as suas preferências", &e);
+        }
+    }
+
+    // ---- certificados
+
+    pub(crate) fn ler_certificados(&mut self, ctx: &Context) {
+        if self.lendo_certificados.is_none() {
+            let servicos = self.servicos.clone();
+            self.lendo_certificados =
+                Some(Tarefa::nova(ctx, move || servicos.listar_certificados()));
+        }
+    }
+
+    /// Abre a janela de escolha do próprio Windows.
+    pub(crate) fn trocar_empresa(&mut self, ctx: &Context) {
+        if self.escolhendo_certificado.is_none() {
+            let servicos = self.servicos.clone();
+            self.escolhendo_certificado =
+                Some(Tarefa::nova(ctx, move || servicos.escolher_certificado()));
+        }
+    }
+
+    pub(crate) fn escolhendo_empresa(&self) -> bool {
+        self.escolhendo_certificado.is_some()
+    }
+
+    // ---- download
+
+    pub(crate) fn mudar_competencia(&mut self, ctx: &Context, competencia: Competencia) {
+        self.competencia = competencia;
+        self.mudou_a_escolha(ctx);
+    }
+
+    /// A escolha de Baixar vale também para Notas baixadas.
+    fn mudou_a_escolha(&mut self, ctx: &Context) {
+        self.destino = None;
+        self.achando_destino = None;
+        let (Some(empresa), Some(principal)) = (self.pessoa(), &self.config.pasta_principal) else {
+            return;
+        };
+        let (principal, competencia) = (principal.clone(), self.competencia);
+        self.vista = Some(Vista {
+            empresa: empresa.clone(),
+            competencia,
+        });
+        self.achando_destino = Some(Tarefa::nova(ctx, move || {
+            let pasta = pastas::pasta_da_empresa(&principal, &empresa)?;
+            Ok(pasta.join(competencia.to_string()))
+        }));
+    }
+
+    fn pessoa(&self) -> Option<Pessoa> {
+        self.empresa.as_ref().map(|c| Pessoa {
+            documento: c.cnpj.clone(),
+            nome: c.empresa.clone(),
+        })
+    }
+
+    pub(crate) fn baixar(&mut self, ctx: &Context) {
+        let (Some(certificado), Some(empresa), Some(principal)) = (
+            self.empresa.clone(),
+            self.pessoa(),
+            self.config.pasta_principal.clone(),
+        ) else {
+            return;
+        };
+        let pedido = Pedido {
+            pasta_principal: principal,
+            empresa,
+            competencia: self.competencia,
+            notas: self.filtro,
+            arquivos: self.arquivos,
+        };
+        self.iniciar(ctx, pedido, certificado);
+    }
+
+    /// Repete o último pedido: refaz só os PDFs que faltam.
+    pub(crate) fn tentar_de_novo(&mut self, ctx: &Context) {
+        if let Some(concluido) = self.resultado.take() {
+            self.iniciar(ctx, concluido.pedido, concluido.certificado);
+        }
+    }
+
+    fn iniciar(&mut self, ctx: &Context, pedido: Pedido, certificado: Certificado) {
+        if self.download.is_some() {
+            return;
+        }
+        let (envia, recebe) = channel();
+        let parar = Arc::new(AtomicBool::new(false));
+        let fim = {
+            let (servicos, pedido) = (self.servicos.clone(), pedido.clone());
+            let (certificado, parar) = (certificado.clone(), parar.clone());
+            Tarefa::nova(ctx, move || {
+                let portal = servicos.portal(certificado);
+                baixador::baixar(&*portal, &pedido, &envia, &parar)
+            })
+        };
+        self.vista = Some(Vista {
+            empresa: pedido.empresa.clone(),
+            competencia: pedido.competencia,
+        });
+        self.download = Some(Download {
+            pedido,
+            certificado,
+            conectado: false,
+            espera: None,
+            baixadas: None,
+            guardados: None,
+            pdfs: None,
+            andamento: recebe,
+            parar,
+            fim: Some(fim),
+        });
+        self.aviso = None;
+        self.resultado = None;
+        self.etapa = Tela::Baixando;
+        self.tela = Tela::Baixando;
+    }
+
+    pub(crate) fn parar(&self) {
+        if let Some(download) = &self.download {
+            download.parar.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn terminou_o_download(&mut self, fim: Resultado<Fim>) {
+        let Some(download) = self.download.take() else {
+            return;
+        };
+        self.etapa = match fim {
+            Ok(Fim::Parado) => {
+                self.aviso = Some(Aviso {
+                    erro: false,
+                    titulo: "Download interrompido".into(),
+                    detalhe: "Nada se perdeu. Ao baixar de novo, continua de onde parou.".into(),
+                });
+                Tela::Baixar
+            }
+            Err(e) => {
+                self.errou("O download não terminou", &e);
+                Tela::Baixar
+            }
+            Ok(fim) => {
+                let etapa = if let Fim::Concluido {
+                    notas,
+                    chaves_sem_pdf,
+                    nao_organizados,
+                    ..
+                } = &fim
+                {
+                    let empresa = &download.pedido.empresa;
+                    self.config.anotar(UltimoDownload {
+                        empresa: empresa.nome.clone(),
+                        cnpj: empresa.documento.normalizado(),
+                        competencia: download.pedido.competencia,
+                        notas: notas.len(),
+                        avisos: chaves_sem_pdf.len() + nao_organizados,
+                        quando: Local::now().naive_local(),
+                    });
+                    self.salvar_config();
+                    Tela::Resultado
+                } else {
+                    Tela::SemNovidade
+                };
+                self.resultado = Some(Concluido {
+                    pedido: download.pedido,
+                    certificado: download.certificado,
+                    fim,
+                });
+                etapa
+            }
+        };
+        // Quem está em outra tela não é interrompido: o menu Baixar leva ao resultado.
+        if self.tela == Tela::Baixando {
+            self.tela = self.etapa;
+        }
+    }
+
+    // ---- notas baixadas
+
+    /// Mostra uma empresa e um mês que já foram baixados.
+    pub(crate) fn ver_notas(&mut self, ctx: &Context, vista: Vista) {
+        self.vista = Some(vista);
+        self.ir_para(ctx, Tela::Notas);
+    }
+
+    fn ler_notas(&mut self, ctx: &Context) {
+        let (Some(vista), Some(principal)) =
+            (self.vista.clone(), self.config.pasta_principal.clone())
+        else {
+            return;
+        };
+        if self.visor.mudou_de(&vista) {
+            self.notas.clear();
+            self.comparacao = None;
+        }
+        self.lendo_notas = Some(Tarefa::nova(ctx, move || {
+            acervo::listar(&principal, &vista.empresa, vista.competencia)
+        }));
+    }
+
+    pub(crate) fn marcar_conferida(&mut self, indice: usize) {
+        let (Some(vista), Some(principal), Some(nota)) = (
+            &self.vista,
+            &self.config.pasta_principal,
+            self.notas.get_mut(indice),
+        ) else {
+            return;
+        };
+        let conferida = !nota.conferida;
+        let cnpj = &vista.empresa.documento;
+        match acervo::marcar_conferida(principal, cnpj, &nota.nota.chave, conferida) {
+            Ok(()) => nota.conferida = conferida,
+            Err(e) => self.errou("Não foi possível guardar a marcação", &e),
+        }
+    }
+
+    pub(crate) fn abrir_pdf(&mut self, ctx: &Context, indice: usize) {
+        let (Some(vista), Some(principal), Some(nota)) = (
+            self.vista.clone(),
+            self.config.pasta_principal.clone(),
+            self.notas.get(indice).cloned(),
+        ) else {
+            return;
+        };
+        self.trabalhar(ctx, move |servicos| {
+            let cnpj = &vista.empresa.documento;
+            servicos.abrir(&acervo::pdf_para_abrir(&principal, cnpj, &nota)?)
+        });
+    }
+
+    /// Abre a pasta do mês ou, se nenhuma nota foi para ela, a pasta principal.
+    pub(crate) fn abrir_pasta(&mut self, ctx: &Context, pedido: &Pedido) {
+        let pedido = pedido.clone();
+        self.trabalhar(ctx, move |servicos| {
+            let principal = &pedido.pasta_principal;
+            let mes = pastas::pasta_da_empresa(principal, &pedido.empresa)?
+                .join(pedido.competencia.to_string());
+            servicos.abrir(if mes.is_dir() { &mes } else { principal })
+        });
+    }
+
+    fn trabalhar(
+        &mut self,
+        ctx: &Context,
+        fazer: impl FnOnce(&dyn Servicos) -> Resultado<()> + Send + 'static,
+    ) {
+        if self.trabalhando.is_none() {
+            let servicos = self.servicos.clone();
+            self.trabalhando = Some(Tarefa::nova(ctx, move || fazer(&*servicos)));
+        }
+    }
+
+    // ---- comparação
+
+    pub(crate) fn escolher_relatorio(&mut self, ctx: &Context) {
+        if self.lendo_relatorio.is_some() {
+            return;
+        }
+        let servicos = self.servicos.clone();
+        self.lendo_relatorio = Some(Tarefa::nova(ctx, move || {
+            let escolhido = servicos.escolher_arquivo(
+                "Relatório do Domínio",
+                &["xlsx", "xls", "xlsm", "ods", "csv"],
+            );
+            let Some(arquivo) = escolhido else {
+                return Ok(None);
+            };
+            let lancamentos = dominio::ler_relatorio(&arquivo)?;
+            Ok(Some((nome_do(&arquivo), lancamentos)))
+        }));
+    }
+
+    pub(crate) fn lendo_relatorio(&self) -> bool {
+        self.lendo_relatorio.is_some()
+    }
+
+    fn comparar(&mut self, arquivo: String, lancamentos: &[Lancamento]) {
+        // Todas as tomadas guardadas, mesmo que a pessoa só tenha pedido as prestadas.
+        let tomadas: Vec<_> = self
+            .notas
+            .iter()
+            .filter(|g| g.tipo == Tipo::Tomada)
+            .map(|g| g.nota.clone())
+            .collect();
+        self.comparacao = Some(Comparada {
+            arquivo,
+            tomadas: tomadas.len(),
+            linhas: dominio::comparar(&tomadas, lancamentos),
+        });
+    }
+
+    pub(crate) fn exportar(&mut self, ctx: &Context) {
+        let (Some(comparada), Some(vista)) = (&self.comparacao, &self.vista) else {
+            return;
+        };
+        let nome = format!("comparacao-dominio-{}.xlsx", vista.competencia);
+        let linhas = comparada.linhas.clone();
+        self.trabalhar(ctx, move |servicos| match servicos.salvar_planilha(&nome) {
+            Some(destino) => {
+                dominio::exportar_planilha(&linhas, &destino)?;
+                servicos.abrir(&destino)
+            }
+            None => Ok(()),
+        });
+    }
+
+    // ---- o que as outras threads entregaram
+
+    fn atualizar(&mut self, ctx: &Context) {
+        if let Some(lidos) = terminou(&mut self.lendo_certificados) {
+            self.certificados = lidos;
+        }
+        match terminou(&mut self.escolhendo_certificado) {
+            // Com um download em andamento, a empresa dele não muda.
+            Some(Ok(Some(certificado))) if self.download.is_none() => {
+                self.empresa = Some(certificado);
+                self.nova_escolha();
+                self.mudou_a_escolha(ctx);
+            }
+            Some(Err(e)) => self.errou("Não foi possível abrir os certificados", &e),
+            Some(Ok(_)) | None => {}
+        }
+        match terminou(&mut self.escolhendo_pasta) {
+            Some(Ok(Some(pasta))) => telas::configuracao::escolheu(self, ctx, pasta),
+            Some(Err(e)) => self.errou("Não foi possível escolher a pasta", &e),
+            Some(Ok(None)) | None => {}
+        }
+        match terminou(&mut self.achando_destino) {
+            Some(Ok(destino)) => self.destino = Some(destino),
+            Some(Err(e)) => self.errou("A pasta principal não está disponível", &e),
+            None => {}
+        }
+        match terminou(&mut self.lendo_notas) {
+            Some(Ok(notas)) => self.notas = notas,
+            Some(Err(e)) => self.errou("Não foi possível ler as notas baixadas", &e),
+            None => {}
+        }
+        match terminou(&mut self.lendo_relatorio) {
+            Some(Ok(Some((arquivo, lancamentos)))) => self.comparar(arquivo, &lancamentos),
+            Some(Err(e)) => self.errou("O relatório não foi lido", &e),
+            Some(Ok(None)) | None => {}
+        }
+        if let Some(Err(e)) = terminou(&mut self.trabalhando) {
+            self.errou("Não foi possível concluir", &e);
+        }
+        if let Some(download) = &mut self.download {
+            let fim = terminou(&mut download.fim);
+            download.receber();
+            // O andamento chega por um canal que não acorda a janela.
+            ctx.request_repaint_after(Duration::from_millis(150));
+            if let Some(fim) = fim {
+                self.terminou_o_download(fim);
+            }
+        }
+        telas::certificados::atualizar(self, ctx);
+    }
+
+    /// Depois de trocar a pasta principal, nada do que estava na tela vale.
+    pub(crate) fn mudou_a_pasta(&mut self, ctx: &Context) {
+        self.notas.clear();
+        self.comparacao = None;
+        self.visor = Visor::default();
+        self.mudou_a_escolha(ctx);
+    }
+}
+
+fn nome_do(arquivo: &Path) -> String {
+    arquivo
+        .file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned()
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        egui::CentralPanel::default().show(ui, |ui| {
-            ui.horizontal(|ui| {
-                for (rotulo, destino) in telas::MENU {
-                    let ativa = self.tela.aba() == destino;
-                    if ui.selectable_label(ativa, rotulo).clicked() {
-                        self.tela = destino;
-                    }
-                }
-            });
-            ui.add_space(24.0);
-            telas::mostrar(self.tela, ui);
-        });
+        self.desenhar(ui);
     }
 }

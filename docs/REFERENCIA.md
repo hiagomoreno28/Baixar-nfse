@@ -78,14 +78,18 @@ Fica em `_controle\{CNPJ}`, dentro da pasta principal.
 | `notas\{competência}\{chave}.xml` | XML original de toda nota baixada, qualquer que seja a escolha de arquivos |
 | `eventos\{NSU}.xml` | Cancelamentos, substituições e outros eventos |
 | `nao-lidos\{NSU}.xml` | Documentos que o programa não entendeu |
+| `conferidas\{chave}` | Arquivo vazio para cada nota marcada como conferida |
+| `pdfs\{chave}.pdf` | Cópia para abrir, quando a pessoa salvou só o XML |
 | `trava` | Presa pelo sistema enquanto alguém baixa a empresa |
 
 O download guarda tudo aqui, avança o NSU e só depois leva as notas para a pasta da empresa. Se cair no meio, a próxima execução termina.
 
 ## Conferência com o Domínio
 
-- O relatório é o Acompanhamento de Entradas. A automação lê `.xlsx` e `.csv` (UTF-8 ou Windows-1252, separado por `;` ou `,`). O `.xls` antigo precisa ser convertido.
+- O relatório é o Acompanhamento de Entradas. A automação lê `.xlsx` e `.csv` (UTF-8 ou Windows-1252, separado por `;` ou `,`). Aqui, o programa também lê o `.xls`.
 - A linha de cabeçalho está entre as 40 primeiras. Procure as colunas por nome aproximado: número, valor e data. Ignore linhas sem número ou com valor zero.
 - Considere só as notas de serviço: espécie 39 ou CFOP 1933 e 2933.
 - Compare o número sem zeros à esquerda. Se não achar e o número tiver 11 dígitos ou mais no formato ano mais sequencial, compare só o sequencial.
 - Alguns prestadores emitem com `vServ` zerado e escrevem o valor na descrição. Nesse caso, use o maior valor monetário do texto e avise.
+- Como o relatório não traz CNPJ, junta pelo número com o nome parecido do prestador. Se o nome não bater, pelo número com o valor. O nome pode vir cortado ou sem o LTDA.
+- Nota cancelada e não lançada confere.

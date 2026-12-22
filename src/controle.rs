@@ -6,6 +6,8 @@
 //! └─ 99999001000100
 //!    ├─ controle.json
 //!    ├─ trava
+//!    ├─ conferidas\{chave}
+//!    ├─ pdfs\{chave}.pdf
 //!    ├─ notas\2026-11\{chave}.xml
 //!    ├─ eventos\{nsu}.xml
 //!    └─ nao-lidos\{nsu}.xml
@@ -30,7 +32,6 @@ pub struct Controle {
     /// Última consulta sem nota nova. A próxima só depois de 1 hora.
     #[serde(with = "data_e_hora")]
     pub sem_novidade_em: Option<DateTime<Local>>,
-    pub chaves_conferidas: Vec<String>,
     /// Notas canceladas ou substituídas, pela chave. O evento pode chegar antes da nota.
     pub situacoes: BTreeMap<String, Situacao>,
     /// Notas que já foram para a pasta da empresa, pela chave.
@@ -66,6 +67,31 @@ pub fn xml_guardado(
         .join("notas")
         .join(competencia.to_string())
         .join(format!("{chave}.xml"))
+}
+
+/// XMLs guardados da competência, em ordem de chave.
+pub fn xmls_guardados(
+    principal: &Path,
+    cnpj: &Documento,
+    competencia: Competencia,
+) -> Resultado<Vec<PathBuf>> {
+    let pasta = pasta(principal, cnpj)
+        .join("notas")
+        .join(competencia.to_string());
+    let itens = match fs::read_dir(pasta) {
+        Ok(itens) => itens,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let mut arquivos = Vec::new();
+    for item in itens {
+        let caminho = item?.path();
+        if caminho.extension().is_some_and(|e| e == "xml") {
+            arquivos.push(caminho);
+        }
+    }
+    arquivos.sort();
+    Ok(arquivos)
 }
 
 /// Sem arquivo, devolve o controle vazio. Arquivo ilegível é erro, para não recomeçar do zero.
@@ -150,7 +176,6 @@ mod testes {
         let controle = Controle {
             ultimo_nsu: 42,
             sem_novidade_em: Some(Local::now()),
-            chaves_conferidas: vec!["123".into()],
             situacoes: [("123".into(), Situacao::Cancelada)].into(),
             ..Default::default()
         };
