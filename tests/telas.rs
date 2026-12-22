@@ -41,8 +41,8 @@ impl Pessoa {
         }
     }
 
-    /// Já com a pasta principal e a empresa escolhidas.
-    fn com_empresa(ajustar: impl FnOnce(&mut Ficticio)) -> Self {
+    /// Já com a pasta principal escolhida.
+    fn com_pasta(ajustar: impl FnOnce(&mut Ficticio)) -> Self {
         let mut pessoa = Self::nova(ajustar);
         pessoa.clicar("Escolher pasta");
         pessoa.ver("Salvar e começar");
@@ -50,6 +50,12 @@ impl Pessoa {
             p.servicos.base.join("config.json").exists()
         });
         pessoa.clicar("Salvar e começar");
+        pessoa
+    }
+
+    /// Já com a pasta principal e a empresa escolhidas.
+    fn com_empresa(ajustar: impl FnOnce(&mut Ficticio)) -> Self {
+        let mut pessoa = Self::com_pasta(ajustar);
         pessoa.clicar("Escolher empresa");
         pessoa.escolher_a_padaria();
         pessoa.ver("Trocar empresa");
@@ -225,9 +231,7 @@ fn importacao_confere_a_senha_e_mostra_a_empresa() {
 
 #[test]
 fn lista_de_empresas_em_ordem_alfabetica_e_com_busca() {
-    let mut p = Pessoa::nova(|_| {});
-    p.clicar("Escolher pasta");
-    p.clicar("Salvar e começar");
+    let mut p = Pessoa::com_pasta(|_| {});
     p.clicar("Escolher empresa");
     p.ver("Padaria Modelo Ltda, ");
     let altura = |p: &Pessoa, nome: &str| p.janela.get_by_label_contains(nome).rect().min.y;
