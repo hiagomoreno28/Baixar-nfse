@@ -25,6 +25,21 @@ jobs:
           path: target/release/baixar-nfse.exe
           retention-days: 30
 
+      - name: Gerar o instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc instalador/notas-de-servico.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Instalar, conferir o atalho e desinstalar
+        shell: pwsh
+        run: ./tests/instalador.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instalador
+          path: target/instalador/instalar-notas-de-servico.exe
+          retention-days: 30
+
       # Certificados fictícios, criados na hora e descartados com a máquina.
       - name: Preparar o Portal local
         shell: bash
@@ -40,7 +55,14 @@ jobs:
         shell: pwsh
         run: |
           $servidor = Start-Process python -ArgumentList "tests/portal_local/servidor.py", $env:CERTIFICADOS_DE_TESTE -PassThru -NoNewWindow
-          Start-Sleep 3
+          $pronto = $false
+          for ($i = 0; $i -lt 60 -and -not $pronto; $i++) {
+            if ($servidor.HasExited) { throw "o Portal local fechou com o código $($servidor.ExitCode)" }
+            try { [Net.Sockets.TcpClient]::new("127.0.0.1", 8443).Dispose(); $pronto = $true }
+            catch { Start-Sleep 1 }
+          }
+          if (-not $pronto) { throw "o Portal local não abriu a porta em 1 minuto" }
+          Write-Host "Portal local pronto depois de $i tentativa(s)."
           cargo test --test windows -- --ignored
           $resultado = $LASTEXITCODE
           Stop-Process $servidor

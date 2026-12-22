@@ -17,7 +17,7 @@ Leia `docs/ESPECIFICACAO.md` e `docs/REFERENCIA.md` antes de programar, e olhe a
 
 ## Ordem
 
-1. **Consulta:** `certificado.rs` e `portal.rs`. O caminho sugerido é WinHTTP, da crate `windows`, com `WINHTTP_OPTION_CLIENT_CERT_CONTEXT`, porque usa o certificado do Windows sem exportar a chave. Janela de escolha: `CryptUIDlgSelectCertificateFromStore`. Importação: `PFXImportCertStore` sem `CRYPT_EXPORTABLE`.
+1. **Consulta:** `certificado.rs` e `portal.rs`. O caminho sugerido é WinHTTP, da crate `windows`, com `WINHTTP_OPTION_CLIENT_CERT_CONTEXT`, porque usa o certificado do Windows sem exportar a chave. A escolha da empresa é uma lista do programa (`telas/escolher.rs`), porque a janela do Windows não deixa ordenar. Importação: `PFXImportCertStore` sem `CRYPT_EXPORTABLE`.
 2. **Pastas:** `xml.rs`, `pastas.rs`, `controle.rs` e `baixador.rs`.
 3. **PDF:** `danfse.rs`, pelo Anexo I da Nota Técnica 008, versão 1.03.01, com a biblioteca `krilla`. Falta o DANFSe Especial (Anexo II), para operações do item 99. Para ver o resultado: `PDF_DE_TESTE=pasta cargo test --lib danfse`.
 4. **Telas:** `telas/`, seguindo `docs/telas/`, com o estado em `app.rs`. Tudo o que demora roda em outra thread, por `tarefa.rs`. O que depende do Windows passa por `servicos.rs`, para os testes usarem empresas fictícias. Depois de mudar uma tela, olhe o resultado: `TELAS=pasta cargo run --example demonstracao`.

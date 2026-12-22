@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use baixar_nfse::certificado::Certificado;
+use baixar_nfse::certificado::{self, Certificado};
 use baixar_nfse::erro::{Erro, Resultado};
 use baixar_nfse::modelo::{Competencia, Documento};
 use baixar_nfse::portal::{DocumentoBaixado, Portal, TipoDocumento};
@@ -64,16 +64,14 @@ impl Servicos for Ficticio {
     }
 
     fn listar_certificados(&self) -> Resultado<Vec<Certificado>> {
-        Ok(vec![
+        let mut lista = vec![
             certificado("Padaria Modelo Ltda", PADARIA, 235),
             certificado("Oficina Exemplo Ltda", "99999002000100", 70),
             certificado("Clínica Fictícia S/S", "99999003000100", 18),
             certificado("Transportes Teste ME", "99999004000100", -22),
-        ])
-    }
-
-    fn escolher_certificado(&self) -> Resultado<Option<Certificado>> {
-        Ok(self.listar_certificados()?.into_iter().next())
+        ];
+        certificado::ordenar(&mut lista);
+        Ok(lista)
     }
 
     fn conferir_certificado(&self, _: &Path, senha: &str) -> Resultado<Certificado> {

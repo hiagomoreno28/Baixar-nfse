@@ -8,7 +8,7 @@ use chrono::NaiveDate;
 use rust_xlsxwriter::{Color, Format, Workbook};
 
 use crate::erro::{Erro, Resultado};
-use crate::modelo::{Centavos, Nota, Situacao};
+use crate::modelo::{Centavos, Nota, Situacao, sem_acento};
 
 /// O cabeçalho do relatório aparece depois do nome da empresa e do período.
 const LINHAS_ATE_O_CABECALHO: usize = 40;
@@ -298,15 +298,8 @@ fn ler_valor(texto: &str) -> Option<Centavos> {
 fn simplificar(texto: &str) -> String {
     texto
         .chars()
-        .map(|c| match c.to_lowercase().next().unwrap_or(c) {
-            'á' | 'à' | 'â' | 'ã' | 'ä' => 'a',
-            'é' | 'è' | 'ê' | 'ë' => 'e',
-            'í' | 'ì' | 'î' | 'ï' => 'i',
-            'ó' | 'ò' | 'ô' | 'õ' | 'ö' => 'o',
-            'ú' | 'ù' | 'û' | 'ü' => 'u',
-            'ç' => 'c',
-            outra => outra,
-        })
+        .flat_map(char::to_lowercase)
+        .map(sem_acento)
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_uppercase())
         .collect()

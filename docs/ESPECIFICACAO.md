@@ -17,7 +17,7 @@ As imagens das telas estão em [docs/telas](telas).
 - A pessoa escolhe uma pasta principal, e o programa cria as pastas de empresa e de competência conforme a necessidade.
 - O PDF é gerado pelo próprio programa, a partir do XML.
 - Há uma área para importar certificados .pfx avulsos.
-- Ao selecionar a empresa, abre a janela de escolha de certificado, como no site da Receita Federal.
+- Ao selecionar a empresa, abre a lista de certificados, em ordem alfabética e com busca por nome ou CNPJ. No começo era a janela do Windows, como no site da Receita Federal, mas ela não deixa escolher a ordem.
 - Uma empresa por vez.
 - O aplicativo é genérico: várias pessoas podem usar, cada uma no seu computador. Cada pessoa cadastra a própria pasta principal, e a escolha fica salva naquele computador.
 - A pessoa escolhe baixar XML e PDF, XML ou PDF. O PDF serve para ela conferir a nota.
@@ -52,14 +52,14 @@ As imagens das telas estão em [docs/telas](telas).
 | Certificados | Vê empresa, CNPJ, validade e situação | Avisa os vencidos e os que vencem em até 30 dias |
 | Importar certificado | Escolhe o .pfx e digita a senha | Mostra a empresa, instala no Windows e descarta a senha |
 | Baixar notas | Escolhe empresa, competência, prestadas ou tomadas, e XML, PDF ou os dois | Mostra a pasta de destino e os últimos downloads |
-| Escolher certificado | Seleciona na janela do próprio Windows | Lê empresa e CNPJ do certificado |
+| Escolher empresa | Busca e seleciona na lista | Mostra os certificados válidos em ordem alfabética e lê empresa e CNPJ deles |
 | Baixando | Acompanha ou para | Mostra as etapas e quantos PDFs já saíram |
 | Resultado | Abre a pasta, refaz os PDFs que falharam ou segue para a conferência | Lista as notas, com as que têm problema primeiro |
 | Nenhuma nota nova | Vê as notas já baixadas ou troca de empresa | Informa a hora em que o Portal libera nova consulta |
 | Notas baixadas | Passa de nota em nota, vê o PDF e marca como conferida | Filtra as que faltam conferir e guarda as marcações |
 | Comparar com o Domínio | Escolhe o relatório de entradas exportado do Domínio | Separa o que falta, o que tem diferença, o que só existe no Domínio e o que confere |
 
-A janela de escolha de certificado é do Windows, então a aparência dela varia conforme a versão.
+A lista de escolha é do próprio programa e lê os certificados do Windows.
 
 **Visual.** As cores abaixo já estão em `src/tema.rs`.
 
@@ -109,6 +109,8 @@ Pasta principal
 **Uso por várias pessoas**
 
 - O instalador é o mesmo para todos e não traz empresa, certificado nem caminho de pasta gravado.
+- A instalação é só para o usuário atual, não pede administrador e cria o atalho na área de trabalho e no menu Iniciar.
+- Desinstalar não apaga as notas baixadas, os certificados nem as preferências.
 - A pasta principal fica salva no perfil do Windows da pessoa.
 - O último NSU de cada CNPJ fica num arquivo de controle dentro da pasta principal. Quem começa com uma pasta vazia baixa tudo desde o início, sem depender do que um colega já baixou.
 - Se duas pessoas usarem a mesma pasta, o programa trava a empresa durante o download, para uma não atropelar a outra.

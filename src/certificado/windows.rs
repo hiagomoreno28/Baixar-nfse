@@ -5,9 +5,7 @@ use std::path::Path;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use windows::Win32::Foundation::{ERROR_INVALID_PASSWORD, FILETIME};
-use windows::Win32::Security::Cryptography::UI::CryptUIDlgSelectCertificateFromStore;
 use windows::Win32::Security::Cryptography::*;
-use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::core::{PCWSTR, w};
 
 use super::{Certificado, Validade, identificar};
@@ -25,19 +23,6 @@ impl Repositorio {
 
     fn pessoal() -> Resultado<Self> {
         Self::do_usuario(w!("MY"))
-    }
-
-    fn em_memoria() -> Resultado<Self> {
-        let aberto = unsafe {
-            CertOpenStore(
-                CERT_STORE_PROV_MEMORY,
-                CERT_QUERY_ENCODING_TYPE(0),
-                None,
-                CERT_OPEN_STORE_FLAGS(0),
-                None,
-            )
-        };
-        Ok(Self(aberto.map_err(falha)?))
     }
 
     fn contextos(&self) -> Contextos<'_> {
@@ -91,39 +76,8 @@ pub fn listar() -> Resultado<Vec<Certificado>> {
         .filter(|&c| tem_chave(c))
         .filter_map(ler)
         .collect();
-    lista.sort_by(|a, b| (&a.empresa, a.validade).cmp(&(&b.empresa, b.validade)));
+    super::ordenar(&mut lista);
     Ok(lista)
-}
-
-pub fn escolher() -> Resultado<Option<Certificado>> {
-    let hoje = Local::now().date_naive();
-    let pessoal = Repositorio::pessoal()?;
-    // A janela mostra tudo o que está no repositório, então recebe um só com os que servem.
-    let servem = Repositorio::em_memoria()?;
-    for contexto in pessoal.contextos().filter(|&c| tem_chave(c)) {
-        if ler(contexto).is_some_and(|c| c.validade_em(hoje) != Validade::Vencido) {
-            servem.adicionar(contexto, CERT_STORE_ADD_ALWAYS)?;
-        }
-    }
-
-    let escolhido = unsafe {
-        CryptUIDlgSelectCertificateFromStore(
-            servem.0,
-            // A janela do programa, onde a pessoa acabou de clicar: a escolha fica na frente.
-            Some(GetForegroundWindow()),
-            w!("Escolher certificado"),
-            w!("Selecione o certificado da empresa."),
-            0,
-            0,
-            std::ptr::null(),
-        )
-    };
-    if escolhido.is_null() {
-        return Ok(None);
-    }
-    let certificado = ler(escolhido);
-    let _ = unsafe { CertFreeCertificateContext(Some(escolhido)) };
-    certificado.map(Some).ok_or(Erro::CertificadoInvalido)
 }
 
 pub fn conferir(arquivo: &Path, senha: &str) -> Resultado<Certificado> {

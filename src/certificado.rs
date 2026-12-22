@@ -3,12 +3,13 @@
 #[cfg(windows)]
 mod windows;
 
+use std::cmp::Reverse;
 use std::path::Path;
 
 use chrono::NaiveDate;
 
 use crate::erro::Resultado;
-use crate::modelo::Documento;
+use crate::modelo::{Documento, sem_acento};
 
 #[cfg(windows)]
 pub(crate) use self::windows::com_certificado;
@@ -41,18 +42,37 @@ impl Certificado {
             _ => Validade::Valido,
         }
     }
+
+    /// Busca por qualquer parte do nome, sem diferenciar acento, ou do CNPJ, com ou sem pontos.
+    pub fn combina_com(&self, busca: &str) -> bool {
+        let busca = simplificar(busca.trim());
+        let no_cnpj = Documento(busca.clone()).normalizado();
+        simplificar(&self.empresa).contains(&busca)
+            || (!no_cnpj.is_empty() && self.cnpj.normalizado().contains(&no_cnpj))
+    }
+}
+
+/// Ordem alfabética, sem diferenciar maiúscula nem acento. Na mesma empresa, o que vence
+/// por último vem primeiro.
+pub fn ordenar(lista: &mut [Certificado]) {
+    lista.sort_by_cached_key(|c| {
+        (
+            simplificar(&c.empresa),
+            c.cnpj.normalizado(),
+            Reverse(c.validade),
+        )
+    });
+}
+
+/// Em minúsculas e sem acento.
+fn simplificar(texto: &str) -> String {
+    texto.to_lowercase().chars().map(sem_acento).collect()
 }
 
 /// Certificados de empresa com chave privada, inclusive os vencidos.
 #[cfg(windows)]
 pub fn listar() -> Resultado<Vec<Certificado>> {
     self::windows::listar()
-}
-
-/// Abre a janela do Windows, sem os vencidos. `None` se a pessoa cancelar.
-#[cfg(windows)]
-pub fn escolher() -> Resultado<Option<Certificado>> {
-    self::windows::escolher()
 }
 
 /// Lê de quem é o .pfx, sem instalar nada no Windows.
@@ -69,11 +89,6 @@ pub fn importar(arquivo: &Path, senha: &str) -> Resultado<Certificado> {
 
 #[cfg(not(windows))]
 pub fn listar() -> Resultado<Vec<Certificado>> {
-    Err(crate::erro::Erro::SoNoWindows)
-}
-
-#[cfg(not(windows))]
-pub fn escolher() -> Resultado<Option<Certificado>> {
     Err(crate::erro::Erro::SoNoWindows)
 }
 
@@ -157,6 +172,49 @@ mod testes {
     fn certificado_de_pessoa_fisica_nao_serve() {
         assert_eq!(identificar("FULANO DE TAL:99999999999", &[]), None);
         assert_eq!(identificar("Servidor local", &[]), None);
+    }
+
+    fn da_empresa(empresa: &str, cnpj: &str, ano: i32) -> Certificado {
+        Certificado {
+            empresa: empresa.into(),
+            cnpj: Documento(cnpj.into()),
+            validade: NaiveDate::from_ymd_opt(ano, 1, 1).unwrap(),
+            impressao_digital: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn ordem_alfabetica_ignora_acento_e_maiuscula() {
+        let mut lista = vec![
+            da_empresa("ZELADORIA TESTE", "99999001000100", 2027),
+            da_empresa("Água Fictícia", "99999002000100", 2027),
+            da_empresa("oficina exemplo", "99999003000100", 2027),
+            da_empresa("OFICINA EXEMPLO", "99999003000100", 2028),
+            da_empresa("ABACATE MODELO", "99999004000100", 2027),
+        ];
+        ordenar(&mut lista);
+        let nomes: Vec<_> = lista.iter().map(|c| c.empresa.as_str()).collect();
+        assert_eq!(
+            nomes,
+            [
+                "ABACATE MODELO",
+                "Água Fictícia",
+                "OFICINA EXEMPLO",
+                "oficina exemplo",
+                "ZELADORIA TESTE"
+            ]
+        );
+    }
+
+    #[test]
+    fn busca_por_nome_ou_cnpj() {
+        let clinica = da_empresa("CLÍNICA FICTÍCIA S/S", "99999003000100", 2027);
+        for busca in ["", "clinica", "Fictícia", "99.999.003", "0001-00", " s/s "] {
+            assert!(clinica.combina_com(busca), "{busca}");
+        }
+        for busca in ["padaria", "99.999.004", "-"] {
+            assert!(!clinica.combina_com(busca), "{busca}");
+        }
     }
 
     #[test]

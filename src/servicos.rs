@@ -11,7 +11,6 @@ use crate::portal::{PRODUCAO, Portal, PortalNacional};
 pub trait Servicos: Send + Sync {
     fn config(&self) -> PathBuf;
     fn listar_certificados(&self) -> Resultado<Vec<Certificado>>;
-    fn escolher_certificado(&self) -> Resultado<Option<Certificado>>;
     fn conferir_certificado(&self, arquivo: &Path, senha: &str) -> Resultado<Certificado>;
     fn importar_certificado(&self, arquivo: &Path, senha: &str) -> Resultado<Certificado>;
     fn portal(&self, certificado: Certificado) -> Box<dyn Portal>;
@@ -31,10 +30,6 @@ impl Servicos for DoWindows {
 
     fn listar_certificados(&self) -> Resultado<Vec<Certificado>> {
         certificado::listar()
-    }
-
-    fn escolher_certificado(&self) -> Resultado<Option<Certificado>> {
-        certificado::escolher()
     }
 
     fn conferir_certificado(&self, arquivo: &Path, senha: &str) -> Resultado<Certificado> {

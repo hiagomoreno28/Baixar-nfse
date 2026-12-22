@@ -5,6 +5,7 @@ mod baixar;
 pub(crate) mod certificados;
 mod comparar;
 pub(crate) mod configuracao;
+pub(crate) mod escolher;
 pub(crate) mod notas;
 mod pecas;
 mod resultado;
@@ -61,8 +62,8 @@ pub fn janela(app: &mut App, ui: &mut Ui) {
         .show(ui, |ui| {
             let tudo = ui.max_rect();
             let topo = Rect::from_min_size(tudo.min, vec2(tudo.width(), ALTURA_DO_TOPO));
-            // A importação fica por cima de tudo e não deixa usar o resto.
-            let livre = app.importacao.is_none();
+            // A importação e a escolha ficam por cima de tudo e não deixam usar o resto.
+            let livre = app.importacao.is_none() && app.escolha.is_none();
             let mut do_topo = ui.new_child(UiBuilder::new().id_salt("topo").max_rect(topo));
             barra(app, &mut do_topo, topo, livre);
 
@@ -71,6 +72,7 @@ pub fn janela(app: &mut App, ui: &mut Ui) {
             do_corpo.add_enabled_ui(livre, |ui| pagina(app, ui));
 
             certificados::importar(app, ui);
+            escolher::mostrar(app, ui);
             bordas(ui, tudo);
         });
 }

@@ -8,6 +8,7 @@ import gzip
 import http.server
 import json
 import pathlib
+import socketserver
 import ssl
 import sys
 
@@ -38,10 +39,17 @@ class Portal(http.server.BaseHTTPRequestHandler):
         self.wfile.write(dados)
 
 
+class Servidor(http.server.ThreadingHTTPServer):
+    def server_bind(self):
+        # O padrão consulta o DNS antes de aceitar conexões, e a consulta pode demorar.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
 contexto = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 contexto.load_cert_chain(certificados / "servidor.crt", certificados / "servidor.key")
 contexto.load_verify_locations(certificados / "autoridade.crt")
 contexto.verify_mode = ssl.CERT_REQUIRED
-servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), Portal)
+servidor = Servidor(("127.0.0.1", 8443), Portal)
 servidor.socket = contexto.wrap_socket(servidor.socket, server_side=True)
 servidor.serve_forever()
