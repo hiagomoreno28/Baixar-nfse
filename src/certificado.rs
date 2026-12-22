@@ -55,6 +55,12 @@ pub fn escolher() -> Resultado<Option<Certificado>> {
     self::windows::escolher()
 }
 
+/// Lê de quem é o .pfx, sem instalar nada no Windows.
+#[cfg(windows)]
+pub fn conferir(arquivo: &Path, senha: &str) -> Resultado<Certificado> {
+    self::windows::conferir(arquivo, senha)
+}
+
 /// Instala o .pfx com a chave não exportável e descarta a senha.
 #[cfg(windows)]
 pub fn importar(arquivo: &Path, senha: &str) -> Resultado<Certificado> {
@@ -68,6 +74,11 @@ pub fn listar() -> Resultado<Vec<Certificado>> {
 
 #[cfg(not(windows))]
 pub fn escolher() -> Resultado<Option<Certificado>> {
+    Err(crate::erro::Erro::SoNoWindows)
+}
+
+#[cfg(not(windows))]
+pub fn conferir(_arquivo: &Path, _senha: &str) -> Resultado<Certificado> {
     Err(crate::erro::Erro::SoNoWindows)
 }
 

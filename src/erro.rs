@@ -26,6 +26,10 @@ pub enum Erro {
     /// O PDF usa Arial e Microsoft Sans Serif, que vêm com o Windows.
     SemFontes,
     PdfNaoGerado,
+    /// O relatório do Domínio, com o motivo.
+    RelatorioInvalido(&'static str),
+    /// Um erro do programa, não da pessoa nem do Portal.
+    Interno,
     /// Certificado e consulta usam o Windows.
     SoNoWindows,
 }
@@ -60,6 +64,10 @@ impl fmt::Display for Erro {
             Erro::Arquivo(e) => write!(f, "Erro ao gravar ou ler arquivo: {e}"),
             Erro::SemFontes => write!(f, "Faltam as fontes Arial ou Microsoft Sans Serif."),
             Erro::PdfNaoGerado => write!(f, "Não foi possível montar o PDF."),
+            Erro::RelatorioInvalido(motivo) => {
+                write!(f, "Não foi possível ler o relatório: {motivo}.")
+            }
+            Erro::Interno => write!(f, "O programa falhou nesta tarefa. Tente de novo."),
             Erro::SoNoWindows => write!(f, "Esta função só existe no Windows."),
         }
     }

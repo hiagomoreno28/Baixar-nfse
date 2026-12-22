@@ -9,7 +9,7 @@ mod tabelas;
 use roxmltree::Node;
 
 use crate::erro::Resultado;
-use crate::modelo::{Centavos, Situacao};
+use crate::modelo::{Centavos, Situacao, mascara};
 use crate::xml::{abrir, decodificar, descendente, emitido_pelo_prestador, falta, filho};
 use pagina::{ALTURA, Fontes, LARGURA, Letra, Pagina};
 use tabelas::{descricao, municipio, uf};
@@ -1055,17 +1055,7 @@ fn somar(valores: &[Option<Centavos>]) -> Option<Centavos> {
 }
 
 fn em_reais(valor: Centavos) -> String {
-    let centavos = valor.0.unsigned_abs();
-    let inteiro = (centavos / 100).to_string();
-    let mut com_pontos = String::new();
-    for (i, digito) in inteiro.chars().enumerate() {
-        if i > 0 && (inteiro.len() - i).is_multiple_of(3) {
-            com_pontos.push('.');
-        }
-        com_pontos.push(digito);
-    }
-    let sinal = if valor.0 < 0 { "-" } else { "" };
-    format!("R$ {sinal}{com_pontos},{:02}", centavos % 100)
+    format!("R$ {valor}")
 }
 
 /// Junta o que existir.
@@ -1080,18 +1070,6 @@ fn lado_a_lado<const N: usize>(partes: [Option<String>; N]) -> Option<String> {
         .iter()
         .any(Option::is_some)
         .then(|| partes.map(|p| p.unwrap_or_else(traco)).join(" / "))
-}
-
-/// Troca cada `#` por um caractere. Texto de outro tamanho sai como veio.
-fn mascara(texto: &str, modelo: &str) -> String {
-    if texto.chars().count() != modelo.matches('#').count() {
-        return texto.to_string();
-    }
-    let mut letras = texto.chars();
-    modelo
-        .chars()
-        .filter_map(|c| if c == '#' { letras.next() } else { Some(c) })
-        .collect()
 }
 
 fn telefone(texto: &str) -> String {

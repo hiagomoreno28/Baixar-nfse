@@ -1,0 +1,226 @@
+//! Percorre as telas como uma pessoa faria, com Windows e Portal de mentira.
+
+mod ficticio;
+
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use baixar_nfse::app::App;
+use baixar_nfse::telas::Tela;
+use eframe::egui;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable;
+use ficticio::Ficticio;
+
+struct Pessoa {
+    janela: Harness<'static, Option<App>>,
+    servicos: Arc<Ficticio>,
+    _pasta: tempfile::TempDir,
+}
+
+impl Pessoa {
+    fn nova(ajustar: impl FnOnce(&mut Ficticio)) -> Self {
+        let pasta = tempfile::tempdir().unwrap();
+        let mut servicos = Ficticio::em(pasta.path());
+        ajustar(&mut servicos);
+        let servicos = Arc::new(servicos);
+        let do_app = servicos.clone();
+        let janela = Harness::builder()
+            .with_size(egui::vec2(1200.0, 840.0))
+            .build_ui_state(
+                move |ui, app: &mut Option<App>| {
+                    app.get_or_insert_with(|| App::com(ui.ctx(), do_app.clone()))
+                        .desenhar(ui);
+                },
+                None,
+            );
+        Self {
+            janela,
+            servicos,
+            _pasta: pasta,
+        }
+    }
+
+    /// Já com a pasta principal e a empresa escolhidas.
+    fn com_empresa(ajustar: impl FnOnce(&mut Ficticio)) -> Self {
+        let mut pessoa = Self::nova(ajustar);
+        pessoa.clicar("Escolher pasta");
+        pessoa.ver("Salvar e começar");
+        pessoa.ate("a pasta ser gravada", |p| {
+            p.servicos.base.join("config.json").exists()
+        });
+        pessoa.clicar("Salvar e começar");
+        pessoa.clicar("Escolher empresa");
+        pessoa.ver("Trocar empresa");
+        pessoa
+    }
+
+    fn ate(&mut self, o_que: &str, pronto: impl Fn(&Self) -> bool) {
+        let limite = Instant::now() + Duration::from_secs(30);
+        loop {
+            self.janela.step();
+            if pronto(self) {
+                return;
+            }
+            assert!(Instant::now() < limite, "esperou demais por: {o_que}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn ver(&mut self, texto: &str) {
+        let texto = texto.to_string();
+        self.ate(&texto, |p| {
+            p.janela
+                .query_all_by_label_contains(&texto)
+                .next()
+                .is_some()
+        });
+    }
+
+    fn clicar(&mut self, nome: &str) {
+        self.ate(nome, |p| p.janela.query_by_label(nome).is_some());
+        self.janela.get_by_label(nome).click();
+        self.janela.step();
+        self.janela.step();
+    }
+
+    fn tela(&self) -> Tela {
+        self.janela.state().as_ref().unwrap().tela
+    }
+}
+
+#[test]
+fn da_primeira_vez_ate_a_planilha() {
+    let mut p = Pessoa::com_empresa(|_| {});
+    p.clicar("Baixar XML e PDF");
+    p.ver("Download concluído");
+    // Doze notas: a cada três, uma prestada.
+    p.ver("notas de");
+    p.ver("515, Tomada, Hotel Simulado Ltda");
+    p.ver("Cancelada");
+    let pdfs = contar(&p.servicos.principal(), "pdf");
+    assert_eq!(pdfs, 12);
+
+    p.clicar("Abrir pasta");
+    p.ate("a pasta abrir", |p| {
+        p.servicos.abertos.lock().unwrap().len() == 1
+    });
+
+    p.clicar("Conferir notas");
+    p.ver("0 de 12 conferidas");
+    p.clicar("Marcar como conferida");
+    p.ver("1 de 12 conferidas");
+    p.clicar("Conferidas");
+    p.clicar("Desmarcar conferida");
+    p.ver("0 de 12 conferidas");
+    p.ver("Nenhuma nota aqui.");
+    p.clicar("Todas");
+
+    // A 512 é a que traz as contribuições somadas.
+    let nota = "Contábil Amostra S/S, Tomada 512, R$ 1.450,00";
+    p.ver("Tomada 5");
+    while p.janela.query_by_label(nota).is_none() {
+        p.clicar("Próxima nota");
+    }
+    p.clicar(nota);
+    p.ver("CSLL: R$ 14,50");
+    p.ver("O programa separou pelas alíquotas");
+
+    p.clicar("Comparar com o Domínio");
+    p.clicar("Escolher relatório");
+    p.ver("513, Oficina Exemplo Ltda, 890,00, 980,00, Valor diferente");
+    p.ver("61, FRETE HIPOTETICO, não veio, 320,00, Só no Domínio");
+    p.clicar("Exportar planilha");
+    p.ate("a planilha abrir", |p| {
+        p.servicos.abertos.lock().unwrap().len() == 2
+    });
+}
+
+#[test]
+fn segunda_consulta_na_mesma_hora_avisa_o_intervalo() {
+    let mut p = Pessoa::com_empresa(|s| s.quantas = 1);
+    p.clicar("XML");
+    p.clicar("Baixar XML");
+    p.ver("XMLs salvos");
+    assert_eq!(contar(&p.servicos.principal(), "pdf"), 0);
+    p.clicar("Baixar outra empresa");
+    p.ver("Últimos downloads");
+    p.clicar("Baixar XML");
+    p.ver("O Portal pede 1 hora de intervalo");
+    // O PDF aparece mesmo sem ter sido salvo, e abre por uma cópia.
+    p.clicar("Ver notas já baixadas");
+    p.clicar("Abrir PDF");
+    p.ate("o PDF abrir", |p| {
+        p.servicos.abertos.lock().unwrap().len() == 1
+    });
+}
+
+#[test]
+fn parar_volta_e_continua_depois() {
+    let mut p = Pessoa::com_empresa(|s| s.demora = Duration::from_millis(300));
+    p.clicar("Baixar XML e PDF");
+    p.clicar("Parar");
+    p.ver("Download interrompido");
+    assert_eq!(p.tela(), Tela::Baixar);
+    p.clicar("Baixar XML e PDF");
+    p.ver("Download concluído");
+}
+
+#[test]
+fn quem_esta_em_outra_tela_nao_e_interrompido() {
+    let mut p = Pessoa::com_empresa(|s| s.demora = Duration::from_millis(100));
+    p.clicar("Baixar XML e PDF");
+    p.clicar("Certificados");
+    p.ver("Vence em 18 dias");
+    p.ate("os PDFs", |p| contar(&p.servicos.principal(), "pdf") == 12);
+    std::thread::sleep(Duration::from_millis(300));
+    p.janela.step();
+    assert_eq!(p.tela(), Tela::Certificados);
+    p.clicar("Baixar");
+    p.ver("Download concluído");
+}
+
+#[test]
+fn importacao_confere_a_senha_e_mostra_a_empresa() {
+    let mut p = Pessoa::nova(|_| {});
+    p.clicar("Certificados");
+    p.clicar("Importar .pfx");
+    p.clicar("Escolher");
+    p.ver("oficina-exemplo.pfx");
+    p.ate("o foco na senha", |p| {
+        p.janela.ctx.memory(|m| m.focused().is_some())
+    });
+    p.janela.event(egui::Event::Text("errada".into()));
+    p.clicar("Continuar");
+    p.ver("A senha do certificado não confere.");
+    p.clicar("Cancelar");
+
+    p.clicar("Importar .pfx");
+    p.clicar("Escolher");
+    p.ver("oficina-exemplo.pfx");
+    p.janela.step();
+    p.janela.event(egui::Event::Text(ficticio::SENHA.into()));
+    p.clicar("Continuar");
+    p.ver("99.999.002/0001-00, válido até");
+    p.clicar("Importar");
+    p.ate("a janela fechar", |p| {
+        p.janela.query_by_label("Importar certificado").is_none()
+    });
+}
+
+fn contar(pasta: &std::path::Path, extensao: &str) -> usize {
+    let Ok(itens) = std::fs::read_dir(pasta) else {
+        return 0;
+    };
+    itens
+        .flatten()
+        .map(|item| {
+            let caminho = item.path();
+            if caminho.is_dir() {
+                contar(&caminho, extensao)
+            } else {
+                usize::from(caminho.extension().is_some_and(|e| e == extensao))
+            }
+        })
+        .sum()
+}

@@ -2,7 +2,7 @@
 
 Programa de Windows, em Rust, para baixar NFS-e do Portal Nacional, guardar o XML e o PDF por empresa e competência e conferir as notas.
 
-**Situação:** as etapas 1 a 3 estão prontas (certificado, consulta ao Portal, gravação nas pastas e PDF), ainda sem teste com empresa real. Faltam as telas e a conferência com o Domínio.
+**Situação:** o programa está completo, das telas à conferência com o Domínio, mas ainda sem teste com empresa real. Falta o DANFSe Especial, para operações sem ISSQN.
 
 ## Rodar
 
@@ -10,11 +10,14 @@ Programa de Windows, em Rust, para baixar NFS-e do Portal Nacional, guardar o XM
 
 ```
 cargo run
+cargo run --example demonstracao
 cargo test
 cargo build --release
 ```
 
-O executável sai em `target\release\baixar-nfse.exe`.
+O executável sai em `target\release\baixar-nfse.exe`. Em cada PR, o GitHub Actions também o gera, no fim da página da execução.
+
+A demonstração abre as mesmas telas com empresas fictícias, sem certificado nem Portal.
 
 ## Onde está cada coisa
 
@@ -25,7 +28,9 @@ O executável sai em `target\release\baixar-nfse.exe`.
 | `docs/REFERENCIA.md` | Campos do XML, resposta da API e regras vindas da automação em Python |
 | `docs/telas/` | Imagens das dez telas |
 | `src/` | Código, com um módulo por responsabilidade |
-| `tests/aceitacao.rs` | Testes que cada etapa precisa fazer passar |
+| `tests/aceitacao.rs` | O que cada etapa precisa cumprir |
+| `tests/telas.rs` | Percorre as telas clicando, com Windows e Portal de mentira |
+| `examples/demonstracao.rs` | Demonstração. Com `TELAS=pasta`, grava uma imagem de cada tela |
 | `tests/windows.rs` | Teste do certificado e da conexão, com um Portal local. Roda no GitHub Actions |
 
 ## Dados de cliente

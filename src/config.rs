@@ -1,11 +1,18 @@
 //! Preferências da pessoa, salvas no perfil do Windows dela.
 
-use std::path::PathBuf;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
 
+use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize};
 
-use crate::erro::Resultado;
+use crate::erro::{Erro, Resultado};
+use crate::modelo::Competencia;
+use crate::pastas::gravar;
 use crate::tema::Aparencia;
+
+const ULTIMOS: usize = 10;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -13,15 +20,119 @@ pub struct Config {
     /// `None` na primeira vez: abre a tela de configuração inicial.
     pub pasta_principal: Option<PathBuf>,
     pub aparencia: Aparencia,
+    /// O mais recente primeiro.
+    pub ultimos: Vec<UltimoDownload>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UltimoDownload {
+    pub empresa: String,
+    pub cnpj: String,
+    pub competencia: Competencia,
+    pub notas: usize,
+    pub avisos: usize,
+    /// Hora local, no formato `2026-12-22T09:12:00`.
+    #[serde(with = "hora_local")]
+    pub quando: NaiveDateTime,
+}
+
+/// `%APPDATA%\baixar-nfse\config.json`. Fora do Windows, só para desenvolver.
+pub fn caminho() -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)
+    } else {
+        std::env::var_os("HOME").map(|casa| Path::new(&casa).join(".config"))
+    };
+    base.unwrap_or_else(|| PathBuf::from("."))
+        .join("baixar-nfse")
+        .join("config.json")
 }
 
 impl Config {
-    /// Lê de `%APPDATA%\baixar-nfse\config.json`. Sem arquivo, devolve o padrão.
-    pub fn carregar() -> Resultado<Self> {
-        todo!("etapa 4")
+    /// Sem arquivo, devolve o padrão.
+    pub fn carregar(arquivo: &Path) -> Resultado<Self> {
+        match fs::read(arquivo) {
+            Ok(json) => serde_json::from_slice(&json)
+                .map_err(|e| Erro::Arquivo(std::io::Error::new(ErrorKind::InvalidData, e))),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e.into()),
+        }
     }
 
-    pub fn salvar(&self) -> Resultado<()> {
-        todo!("etapa 4")
+    pub fn salvar(&self, arquivo: &Path) -> Resultado<()> {
+        let json =
+            serde_json::to_vec_pretty(self).map_err(|e| Erro::Arquivo(std::io::Error::other(e)))?;
+        gravar(arquivo, &json)
+    }
+
+    /// Repetir a mesma empresa e o mesmo mês atualiza a linha, em vez de criar outra.
+    pub fn anotar(&mut self, novo: UltimoDownload) {
+        self.ultimos
+            .retain(|u| u.cnpj != novo.cnpj || u.competencia != novo.competencia);
+        self.ultimos.insert(0, novo);
+        self.ultimos.truncate(ULTIMOS);
+    }
+}
+
+mod hora_local {
+    use chrono::NaiveDateTime;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    const FORMATO: &str = "%Y-%m-%dT%H:%M:%S";
+
+    pub fn serialize<S: Serializer>(quando: &NaiveDateTime, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_str(&quando.format(FORMATO))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<NaiveDateTime, D::Error> {
+        NaiveDateTime::parse_from_str(&String::deserialize(d)?, FORMATO).map_err(D::Error::custom)
+    }
+}
+
+#[cfg(test)]
+mod testes {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn ultimo(cnpj: usize, notas: usize) -> UltimoDownload {
+        UltimoDownload {
+            empresa: "Padaria Modelo Ltda".into(),
+            cnpj: cnpj.to_string(),
+            competencia: Competencia { ano: 2026, mes: 11 },
+            notas,
+            avisos: 0,
+            quando: NaiveDate::from_ymd_opt(2026, 12, 22)
+                .and_then(|d| d.and_hms_opt(9, 12, 0))
+                .unwrap(),
+        }
+    }
+
+    #[test]
+    fn salva_e_carrega() {
+        let pasta = tempfile::tempdir().unwrap();
+        let arquivo = pasta.path().join("nova").join("config.json");
+        assert_eq!(Config::carregar(&arquivo).unwrap(), Config::default());
+        let mut config = Config {
+            pasta_principal: Some("C:\\NFS-e".into()),
+            aparencia: Aparencia::Claro,
+            ..Default::default()
+        };
+        config.anotar(ultimo(1, 3));
+        config.salvar(&arquivo).unwrap();
+        assert_eq!(Config::carregar(&arquivo).unwrap(), config);
+        fs::write(&arquivo, "{").unwrap();
+        assert!(Config::carregar(&arquivo).is_err());
+    }
+
+    #[test]
+    fn ultimos_nao_repetem_e_tem_limite() {
+        let mut config = Config::default();
+        for cnpj in 0..ULTIMOS + 2 {
+            config.anotar(ultimo(cnpj, 1));
+        }
+        config.anotar(ultimo(5, 9));
+        assert_eq!(config.ultimos.len(), ULTIMOS);
+        assert_eq!(config.ultimos[0], ultimo(5, 9));
+        assert_eq!(config.ultimos.iter().filter(|u| u.cnpj == "5").count(), 1);
     }
 }

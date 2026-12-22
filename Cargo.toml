@@ -7,13 +7,17 @@ publish = false
 
 [dependencies]
 base64 = "0.23"
+calamine = { version = "0.40", features = ["dates"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 eframe = { version = "0.38", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 flate2 = "1"
+hayro = "0.10"
 krilla = { version = "0.8", default-features = false, features = ["raster-images", "simple-text"] }
+open = "5"
 qrcodegen = "1.8.0"
 rfd = "0.18"
 roxmltree = "0.21"
+rust_xlsxwriter = { version = "0.107", features = ["chrono"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ttf-parser = "0.25.1"
@@ -24,9 +28,11 @@ windows = { version = "0.101", features = [
   "Win32_Networking_WinHttp",
   "Win32_Security_Cryptography",
   "Win32_Security_Cryptography_UI",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 
 [dev-dependencies]
+egui_kittest = "0.38"
 tempfile = "3"
 
 [profile.release]
