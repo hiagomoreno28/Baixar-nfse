@@ -33,6 +33,9 @@ fn importa_o_certificado_e_baixa_uma_nota() {
     assert_eq!(certificado.cnpj.0, "99999001000100");
     assert!(certificado::listar().unwrap().contains(&certificado));
 
+    // Importar de novo troca o certificado, sem estragar a chave.
+    assert_eq!(certificado::importar(&pfx, "teste").unwrap(), certificado);
+
     let portal = PortalNacional {
         endereco: "https://localhost:8443",
         certificado: certificado.clone(),
@@ -40,7 +43,7 @@ fn importa_o_certificado_e_baixa_uma_nota() {
     let ocupado = portal.consultar(&certificado.cnpj, 99);
     assert!(
         matches!(&ocupado, Err(Erro::PortalPediuPausa(Some(e))) if *e == Duration::from_secs(7)),
-        "{ocupado:?} {certificado:?}"
+        "{ocupado:?}"
     );
 
     let principal = tempfile::tempdir().unwrap();
@@ -66,13 +69,4 @@ fn importa_o_certificado_e_baixa_uma_nota() {
             .join("NFSe 512 - Contábil Amostra S-S.xml")
             .is_file()
     );
-}
-
-#[test]
-#[ignore = "diagnóstico"]
-fn diagnostico() {
-    let pasta = PathBuf::from(std::env::var("CERTIFICADOS_DE_TESTE").unwrap());
-    let certificado = certificado::importar(&pasta.join("empresa.pfx"), "teste").unwrap();
-    let portal = PortalNacional { endereco: "https://localhost:8443", certificado: certificado.clone() };
-    println!("RESULTADO {:?}", portal.consultar(&certificado.cnpj, 99));
 }

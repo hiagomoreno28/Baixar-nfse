@@ -147,12 +147,10 @@ fn importar_conteudo(conteudo: &mut [u8], senha: &[u16]) -> Resultado<Certificad
     }
     drop(conferencia);
 
-    // Sem CRYPT_EXPORTABLE, o Windows não deixa a chave sair depois.
-    let aberto = abrir_pfx(
-        conteudo,
-        senha,
-        CRYPT_KEY_FLAGS(std::env::var("FLAGS").ok().and_then(|v| v.parse().ok()).unwrap_or(0x1000 | 0x4000 | 0x100)),
-    )?;
+    // Sem CRYPT_EXPORTABLE, o Windows não deixa a chave sair depois. Não junte
+    // PKCS12_ALLOW_OVERWRITE_KEY com PKCS12_PREFER_CNG_KSP: a importação dá certo, mas o
+    // Windows perde o acesso à chave e a conexão falha com 12186.
+    let aberto = abrir_pfx(conteudo, senha, CRYPT_USER_KEYSET | PKCS12_PREFER_CNG_KSP)?;
     let pessoal = Repositorio::pessoal()?;
     let intermediarios = Repositorio::do_usuario(w!("CA"))?;
     let mut instalado = false;

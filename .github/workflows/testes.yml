@@ -14,6 +14,10 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
       # Certificados fictícios, criados na hora e descartados com a máquina.
       - name: Preparar o Portal local
         shell: bash
@@ -25,25 +29,21 @@ jobs:
       - name: Confiar na autoridade fictícia
         shell: pwsh
         run: Import-Certificate "$env:CERTIFICADOS_DE_TESTE/autoridade.crt" -CertStoreLocation Cert:\LocalMachine\Root
-      - name: Diagnóstico
+      - name: Importar o certificado e baixar do Portal local
         shell: pwsh
         run: |
           $servidor = Start-Process python -ArgumentList "tests/portal_local/servidor.py", $env:CERTIFICADOS_DE_TESTE -PassThru -NoNewWindow
-          whoami; [Environment]::OSVersion.VersionString
-          cargo test --test windows --no-run
-          foreach ($f in 20736, 20480, 4352, 4096, 0, 20737, 4097) {
-            Write-Host "=== FLAGS $f"
-            Get-ChildItem Cert:\CurrentUser\My | Remove-Item -ErrorAction Continue
-            $env:FLAGS = "$f"
-            cargo test -q --test windows -- --ignored --nocapture diagnostico 2>&1 | Select-String "RESULTADO|WinHTTP|panicked"
-            certutil -user -store my | Select-String "Provider|Provedor|Key|Encrypt|Signature|Private"
-          }
-          Write-Host "=== POWERSHELL"
-          $c = Get-ChildItem Cert:\CurrentUser\My | Select-Object -First 1
-          try { Invoke-WebRequest "https://localhost:8443/contribuintes/DFe/2?lote=true&cnpjConsulta=99999001000100" -Certificate $c -SkipHttpErrorCheck | Select-Object StatusCode, Content } catch { $_.Exception.ToString() }
-          Write-Host "=== IMPORT-PFX"
-          Get-ChildItem Cert:\CurrentUser\My | Remove-Item
-          $senha = ConvertTo-SecureString teste -AsPlainText -Force
-          $c = Import-PfxCertificate "$env:CERTIFICADOS_DE_TESTE/empresa.pfx" -CertStoreLocation Cert:\CurrentUser\My -Password $senha
-          try { Invoke-WebRequest "https://localhost:8443/contribuintes/DFe/2?lote=true&cnpjConsulta=99999001000100" -Certificate $c -SkipHttpErrorCheck | Select-Object StatusCode, Content } catch { $_.Exception.ToString() }
+          Start-Sleep 3
+          cargo test --test windows -- --ignored
+          $resultado = $LASTEXITCODE
           Stop-Process $servidor
+          exit $resultado
+      - name: Conferir que a chave não é exportável
+        shell: pwsh
+        run: |
+          $certificado = Get-ChildItem Cert:\CurrentUser\My | Where-Object Subject -like "*PADARIA MODELO*"
+          if (-not $certificado.HasPrivateKey) { throw "o certificado não foi instalado com a chave" }
+          $senha = ConvertTo-SecureString teste -AsPlainText -Force
+          try { Export-PfxCertificate $certificado -FilePath "$env:RUNNER_TEMP/saiu.pfx" -Password $senha -ErrorAction Stop }
+          catch { Write-Host "Exportação recusada, como esperado: $_"; exit 0 }
+          throw "a chave privada pôde ser exportada"

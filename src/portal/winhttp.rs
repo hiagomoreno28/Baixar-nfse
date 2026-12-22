@@ -105,21 +105,23 @@ fn requisitar(endereco: &str, caminho: &str, certificado: &CERT_CONTEXT) -> Resu
     })
 }
 
+/// Lê o cabeçalho como texto, porque o Windows só converte alguns deles em número.
 fn numero(pedido: &Conexao, cabecalho: u32) -> Option<u32> {
-    let mut valor = 0u32;
-    let mut tamanho = size_of::<u32>() as u32;
+    let mut texto = [0u16; 64];
+    let mut tamanho = size_of_val(&texto) as u32;
     unsafe {
         WinHttpQueryHeaders(
             pedido.0,
-            cabecalho | WINHTTP_QUERY_FLAG_NUMBER,
+            cabecalho,
             PCWSTR::null(),
-            Some(std::ptr::from_mut(&mut valor).cast()),
+            Some(texto.as_mut_ptr().cast()),
             &mut tamanho,
             std::ptr::null_mut(),
         )
     }
     .ok()?;
-    Some(valor)
+    let lido = String::from_utf16_lossy(texto.get(..tamanho as usize / 2)?);
+    lido.trim().parse().ok()
 }
 
 fn ler_corpo(pedido: &Conexao) -> Resultado<Vec<u8>> {
@@ -148,8 +150,6 @@ fn falha(e: windows::core::Error) -> Erro {
 }
 
 fn traduzir(codigo: HRESULT) -> Erro {
-    #[cfg(debug_assertions)]
-    eprintln!("WinHTTP: {codigo:?}");
     // O código do WinHTTP ocupa os 16 bits finais.
     match codigo.0 as u32 & 0xffff {
         ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED
