@@ -67,3 +67,12 @@ fn importa_o_certificado_e_baixa_uma_nota() {
             .is_file()
     );
 }
+
+#[test]
+#[ignore = "diagnóstico"]
+fn diagnostico() {
+    let pasta = PathBuf::from(std::env::var("CERTIFICADOS_DE_TESTE").unwrap());
+    let certificado = certificado::importar(&pasta.join("empresa.pfx"), "teste").unwrap();
+    let portal = PortalNacional { endereco: "https://localhost:8443", certificado: certificado.clone() };
+    println!("RESULTADO {:?}", portal.consultar(&certificado.cnpj, 99));
+}

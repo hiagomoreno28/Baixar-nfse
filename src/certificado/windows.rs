@@ -151,7 +151,7 @@ fn importar_conteudo(conteudo: &mut [u8], senha: &[u16]) -> Resultado<Certificad
     let aberto = abrir_pfx(
         conteudo,
         senha,
-        CRYPT_USER_KEYSET | PKCS12_ALLOW_OVERWRITE_KEY | PKCS12_PREFER_CNG_KSP,
+        CRYPT_KEY_FLAGS(std::env::var("FLAGS").ok().and_then(|v| v.parse().ok()).unwrap_or(0x1000 | 0x4000 | 0x100)),
     )?;
     let pessoal = Repositorio::pessoal()?;
     let intermediarios = Repositorio::do_usuario(w!("CA"))?;
