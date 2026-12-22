@@ -109,6 +109,8 @@ Pasta principal
 **Uso por várias pessoas**
 
 - O instalador é o mesmo para todos e não traz empresa, certificado nem caminho de pasta gravado.
+- A instalação é só para o usuário atual, não pede administrador e cria o atalho na área de trabalho e no menu Iniciar.
+- Desinstalar não apaga as notas baixadas, os certificados nem as preferências.
 - A pasta principal fica salva no perfil do Windows da pessoa.
 - O último NSU de cada CNPJ fica num arquivo de controle dentro da pasta principal. Quem começa com uma pasta vazia baixa tudo desde o início, sem depender do que um colega já baixou.
 - Se duas pessoas usarem a mesma pasta, o programa trava a empresa durante o download, para uma não atropelar a outra.
