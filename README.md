@@ -2,7 +2,7 @@
 
 Programa de Windows, em Rust, para baixar NFS-e do Portal Nacional, guardar o XML e o PDF por empresa e competência e conferir as notas.
 
-**Situação:** esqueleto. A janela abre com o menu, mas as funções ainda não foram implementadas.
+**Situação:** as etapas 1 e 2 estão prontas (certificado, consulta ao Portal e gravação dos XMLs nas pastas), ainda sem teste com empresa real. Faltam o PDF, as telas e a conferência com o Domínio.
 
 ## Rodar
 
@@ -26,6 +26,7 @@ O executável sai em `target\release\baixar-nfse.exe`.
 | `docs/telas/` | Imagens das dez telas |
 | `src/` | Código, com um módulo por responsabilidade |
 | `tests/aceitacao.rs` | Testes que cada etapa precisa fazer passar |
+| `tests/windows.rs` | Teste do certificado e da conexão, com um Portal local. Roda no GitHub Actions |
 
 ## Dados de cliente
 

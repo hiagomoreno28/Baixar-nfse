@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Evento fictício, da nota em nota.xml. -->
+<evento xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+  <infEvento Id="EVT99999991299999006000100000000000051226110000005120101101">
+    <pedRegEvento versao="1.01">
+      <infPedReg>
+        <chNFSe>99999991299999006000100000000000051226110000005120</chNFSe>
+        <e101101>
+          <xDesc>Cancelamento de NFS-e</xDesc>
+          <cMotivo>1</cMotivo>
+          <xMotivo>Emitida por engano</xMotivo>
+        </e101101>
+      </infPedReg>
+    </pedRegEvento>
+  </infEvento>
+</evento>

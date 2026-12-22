@@ -1,4 +1,5 @@
 use std::fmt;
+use std::time::Duration;
 
 /// Erros que a pessoa vê. As mensagens nunca trazem senha nem caminho de certificado.
 #[derive(Debug)]
@@ -12,12 +13,18 @@ pub enum Erro {
     /// Outra pessoa está baixando a mesma empresa nesta pasta.
     EmpresaEmUso,
     PortalForaDoAr,
+    /// 429 ou 5xx, com o tempo que o Portal pediu, se pediu.
+    PortalPediuPausa(Option<Duration>),
     Portal {
         codigo: String,
         mensagem: String,
     },
     XmlInvalido(String),
     Arquivo(std::io::Error),
+    /// O PDF depende da etapa 3.
+    PdfIndisponivel,
+    /// Certificado e consulta usam o Windows.
+    SoNoWindows,
 }
 
 pub type Resultado<T> = Result<T, Erro>;
@@ -34,11 +41,16 @@ impl fmt::Display for Erro {
             Erro::PastaInacessivel => write!(f, "Não foi possível acessar a pasta principal."),
             Erro::EmpresaEmUso => write!(f, "Outra pessoa está baixando esta empresa agora."),
             Erro::PortalForaDoAr => write!(f, "O Portal Nacional não respondeu."),
+            Erro::PortalPediuPausa(_) => {
+                write!(f, "O Portal Nacional pediu para tentar mais tarde.")
+            }
             Erro::Portal { codigo, mensagem } => {
                 write!(f, "O Portal respondeu {codigo}: {mensagem}")
             }
             Erro::XmlInvalido(motivo) => write!(f, "Não foi possível ler o XML: {motivo}"),
             Erro::Arquivo(e) => write!(f, "Erro ao gravar ou ler arquivo: {e}"),
+            Erro::PdfIndisponivel => write!(f, "O programa ainda não gera o PDF."),
+            Erro::SoNoWindows => write!(f, "Esta função só existe no Windows."),
         }
     }
 }

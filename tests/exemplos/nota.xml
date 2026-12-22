@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Nota fictícia. Nenhuma empresa, CNPJ ou chave daqui existe. -->
+<NFSe xmlns="http://www.sped.fazenda.gov.br/nfse" versao="1.01">
+  <infNFSe Id="NFS99999991299999006000100000000000051226110000005120">
+    <nNFSe>512</nNFSe>
+    <emit>
+      <CNPJ>99999006000100</CNPJ>
+      <xNome>Contábil Amostra S/S</xNome>
+    </emit>
+    <valores>
+      <vBC>1450.00</vBC>
+      <pAliqAplic>2.00</pAliqAplic>
+      <vISSQN>29.00</vISSQN>
+      <vTotalRet>89.18</vTotalRet>
+      <vLiq>1360.82</vLiq>
+    </valores>
+    <DPS versao="1.01">
+      <infDPS Id="DPS999999929999900600010000001000000000000512">
+        <dhEmi>2026-12-02T09:30:00-03:00</dhEmi>
+        <dCompet>2026-11-30</dCompet>
+        <prest>
+          <CNPJ>99999006000100</CNPJ>
+        </prest>
+        <toma>
+          <CNPJ>99999001000100</CNPJ>
+          <xNome>Padaria Modelo Ltda</xNome>
+        </toma>
+        <serv>
+          <cServ>
+            <xDescServ>Honorários contábeis de novembro</xDescServ>
+          </cServ>
+          <infoCompl>
+            <xInfComp>Vencimento dia 10</xInfComp>
+          </infoCompl>
+        </serv>
+        <valores>
+          <vServPrest>
+            <vServ>1450.00</vServ>
+          </vServPrest>
+          <trib>
+            <tribMun>
+              <tribISSQN>1</tribISSQN>
+              <tpRetISSQN>1</tpRetISSQN>
+            </tribMun>
+            <tribFed>
+              <piscofins>
+                <CST>01</CST>
+                <vPis>9.43</vPis>
+                <vCofins>43.50</vCofins>
+                <tpRetPisCofins>3</tpRetPisCofins>
+              </piscofins>
+              <vRetIRRF>21.75</vRetIRRF>
+              <vRetCSLL>67.43</vRetCSLL>
+            </tribFed>
+          </trib>
+        </valores>
+      </infDPS>
+    </DPS>
+  </infNFSe>
+</NFSe>

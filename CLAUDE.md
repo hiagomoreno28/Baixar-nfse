@@ -2,7 +2,7 @@
 
 Responda e escreva em português, inclusive nomes de funções, comentários e mensagens de commit.
 
-Leia `docs/ESPECIFICACAO.md` e `docs/REFERENCIA.md` antes de programar, e olhe as imagens em `docs/telas/`. O projeto está no esqueleto: tipos e assinaturas existem, e o que falta está marcado com `todo!()`.
+Leia `docs/ESPECIFICACAO.md` e `docs/REFERENCIA.md` antes de programar, e olhe as imagens em `docs/telas/`. As etapas 1 e 2 estão feitas. O que falta está marcado com `todo!()`, menos o PDF: `danfse::gerar` devolve `Erro::PdfIndisponivel`, para o download já funcionar sem ele.
 
 ## Regras
 

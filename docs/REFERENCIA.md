@@ -53,7 +53,21 @@ Ignore o namespace e procure pelo nome local.
 
 ## Eventos
 
-A chave da nota está em `chNFSe`. `e101101` é cancelamento e `e105102` é substituição.
+A chave da nota está em `chNFSe`. `e101101` é cancelamento e `e105102` é substituição. O programa também trata como cancelamento `e105104` (deferido por análise fiscal) e `e305101` (por ofício); falta conferir os dois com o leiaute oficial. Os outros eventos ficam guardados e não mudam a situação da nota.
+
+## Pasta de controle
+
+Fica em `_controle\{CNPJ}`, dentro da pasta principal.
+
+| Item | Conteúdo |
+| --- | --- |
+| `controle.json` | Último NSU, hora da última consulta sem novidade, situação e nome de cada nota, e o que falta organizar |
+| `notas\{competência}\{chave}.xml` | XML original de toda nota baixada, qualquer que seja a escolha de arquivos |
+| `eventos\{NSU}.xml` | Cancelamentos, substituições e outros eventos |
+| `nao-lidos\{NSU}.xml` | Documentos que o programa não entendeu |
+| `trava` | Presa pelo sistema enquanto alguém baixa a empresa |
+
+O download guarda tudo aqui, avança o NSU e só depois leva as notas para a pasta da empresa. Se cair no meio, a próxima execução termina.
 
 ## Conferência com o Domínio
 
