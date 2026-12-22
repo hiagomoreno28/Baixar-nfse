@@ -213,15 +213,18 @@ impl Download<'_> {
             if self.parou() {
                 return Ok(None);
             }
-            let pedida = match self.portal.consultar(&self.pedido.empresa.documento, nsu) {
+            let erro = match self.portal.consultar(&self.pedido.empresa.documento, nsu) {
                 Ok(lote) => return Ok(Some(lote)),
-                Err(Erro::PortalPediuPausa(pedida)) => pedida,
-                Err(Erro::PortalForaDoAr) => None,
-                Err(outro) => return Err(outro),
+                Err(erro) => erro,
+            };
+            let pedida = match erro {
+                Erro::PortalPediuPausa(pedida) => pedida,
+                Erro::PortalForaDoAr | Erro::SemConexao(_) => None,
+                outro => return Err(outro),
             };
             let espera = pedida.unwrap_or(self.meios.espera * tentativa);
             if tentativa == TENTATIVAS || espera > MAIOR_ESPERA {
-                break;
+                return Err(erro);
             }
             self.avisar(Andamento::Aguardando { espera });
             if !self.esperar(espera) {

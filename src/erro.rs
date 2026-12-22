@@ -13,6 +13,8 @@ pub enum Erro {
     /// Outra pessoa está baixando a mesma empresa nesta pasta.
     EmpresaEmUso,
     PortalForaDoAr,
+    /// A conexão falhou, com o código do Windows, que ajuda a achar a causa.
+    SemConexao(u32),
     /// 429 ou 5xx, com o tempo que o Portal pediu, se pediu.
     PortalPediuPausa(Option<Duration>),
     Portal {
@@ -41,6 +43,12 @@ impl fmt::Display for Erro {
             Erro::PastaInacessivel => write!(f, "Não foi possível acessar a pasta principal."),
             Erro::EmpresaEmUso => write!(f, "Outra pessoa está baixando esta empresa agora."),
             Erro::PortalForaDoAr => write!(f, "O Portal Nacional não respondeu."),
+            Erro::SemConexao(codigo) => {
+                write!(
+                    f,
+                    "Não foi possível conectar ao Portal Nacional (código {codigo})."
+                )
+            }
             Erro::PortalPediuPausa(_) => {
                 write!(f, "O Portal Nacional pediu para tentar mais tarde.")
             }

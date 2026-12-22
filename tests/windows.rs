@@ -37,10 +37,11 @@ fn importa_o_certificado_e_baixa_uma_nota() {
         endereco: "https://localhost:8443",
         certificado: certificado.clone(),
     };
-    assert!(matches!(
-        portal.consultar(&certificado.cnpj, 99),
-        Err(Erro::PortalPediuPausa(Some(espera))) if espera == Duration::from_secs(7)
-    ));
+    let ocupado = portal.consultar(&certificado.cnpj, 99);
+    assert!(
+        matches!(&ocupado, Err(Erro::PortalPediuPausa(Some(e))) if *e == Duration::from_secs(7)),
+        "{ocupado:?}"
+    );
 
     let principal = tempfile::tempdir().unwrap();
     let pedido = Pedido {

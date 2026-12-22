@@ -157,7 +157,7 @@ fn traduzir(codigo: HRESULT) -> Erro {
             codigo: "conexão segura".into(),
             mensagem: "o Windows não reconheceu o certificado do site do Portal".into(),
         },
-        _ => Erro::PortalForaDoAr,
+        outro => Erro::SemConexao(outro),
     }
 }
 
