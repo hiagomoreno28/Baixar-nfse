@@ -2,7 +2,7 @@
 
 Programa de Windows, em Rust, para baixar NFS-e do Portal Nacional, guardar o XML e o PDF por empresa e competência e conferir as notas.
 
-**Situação:** as etapas 1 e 2 estão prontas (certificado, consulta ao Portal e gravação dos XMLs nas pastas), ainda sem teste com empresa real. Faltam o PDF, as telas e a conferência com o Domínio.
+**Situação:** as etapas 1 a 3 estão prontas (certificado, consulta ao Portal, gravação nas pastas e PDF), ainda sem teste com empresa real. Faltam as telas e a conferência com o Domínio.
 
 ## Rodar
 

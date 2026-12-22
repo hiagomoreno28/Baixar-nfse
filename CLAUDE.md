@@ -2,7 +2,7 @@
 
 Responda e escreva em português, inclusive nomes de funções, comentários e mensagens de commit.
 
-Leia `docs/ESPECIFICACAO.md` e `docs/REFERENCIA.md` antes de programar, e olhe as imagens em `docs/telas/`. As etapas 1 e 2 estão feitas. O que falta está marcado com `todo!()`, menos o PDF: `danfse::gerar` devolve `Erro::PdfIndisponivel`, para o download já funcionar sem ele.
+Leia `docs/ESPECIFICACAO.md` e `docs/REFERENCIA.md` antes de programar, e olhe as imagens em `docs/telas/`. As etapas 1 a 3 estão feitas, e o que falta está marcado com `todo!()`.
 
 ## Regras
 
@@ -21,7 +21,7 @@ Ao terminar uma etapa, tire o `#[ignore]` dos testes dela em `tests/aceitacao.rs
 
 1. **Consulta:** `certificado.rs` e `portal.rs`. O caminho sugerido é WinHTTP, da crate `windows`, com `WINHTTP_OPTION_CLIENT_CERT_CONTEXT`, porque usa o certificado do Windows sem exportar a chave. Janela de escolha: `CryptUIDlgSelectCertificateFromStore`. Importação: `PFXImportCertStore` sem `CRYPT_EXPORTABLE`.
 2. **Pastas:** `xml.rs`, `pastas.rs`, `controle.rs` e `baixador.rs`.
-3. **PDF:** `danfse.rs`, pelo Anexo I da Nota Técnica 008, versão 1.03.01. A biblioteca de PDF ainda não foi escolhida.
+3. **PDF:** `danfse.rs`, pelo Anexo I da Nota Técnica 008, versão 1.03.01, com a biblioteca `krilla`. Falta o DANFSe Especial (Anexo II), para operações do item 99. Para ver o resultado: `PDF_DE_TESTE=pasta cargo test --lib danfse`.
 4. **Telas:** `telas/`, seguindo `docs/telas/`. Download em outra thread, para a janela não travar.
 5. **Conferência:** `retencoes.rs` e `dominio.rs`.
 6. **Teste com uma empresa real**, no computador do usuário.

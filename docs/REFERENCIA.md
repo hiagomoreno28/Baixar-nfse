@@ -39,7 +39,7 @@ Ignore o namespace e procure pelo nome local.
 | Número | `infNFSe/nNFSe` |
 | Emissão | `infDPS/dhEmi` |
 | Competência | `infDPS/dCompet` |
-| Prestador | `infNFSe/emit` (`CNPJ` ou `CPF`, `xNome`); na falta, `infDPS/prest` |
+| Prestador | `infNFSe/emit` (`CNPJ` ou `CPF`, `xNome`); na falta, ou com `tpEmit` 2 ou 3, `infDPS/prest` |
 | Tomador | `infDPS/toma` |
 | Intermediário | `infDPS/interm` |
 | Descrição | `infDPS/xDescServ` e `xInfComp` |
@@ -51,9 +51,22 @@ Ignore o namespace e procure pelo nome local.
 
 `valores` existe em `infNFSe` e em `infDPS`. São grupos diferentes.
 
+## Versões do leiaute
+
+A 1.02 mudou nomes em relação à 1.01, e o PDF aceita as duas:
+
+| Dado | Até a 1.01 | A partir da 1.02 |
+| --- | --- | --- |
+| Dedução ou ajuste do ISS | `vDedRed/vDR`, `vCalcDR` | `vAjusteBC/vAjusteBCISSQN`, `vCalcAjusteBCISSQN` |
+| Ajuste do IBS/CBS | `vCalcReeRepRes` | `vCalcAjusteBCIBSCBS` |
+| Finalidade e destinatário | Dentro de `infDPS/IBSCBS` | Direto em `infDPS` |
+| CST e classificação | `IBSCBS/valores/trib/gIBSCBS` | `IBSCBS/valores/trib` |
+
+As descrições dos códigos e os municípios em `src/danfse/` vieram dos anexos publicados em [gov.br/nfse](https://www.gov.br/nfse/pt-br/biblioteca/documentacao-tecnica/documentacao-atual).
+
 ## Eventos
 
-A chave da nota está em `chNFSe`. `e101101` é cancelamento e `e105102` é substituição. O programa também trata como cancelamento `e105104` (deferido por análise fiscal) e `e305101` (por ofício); falta conferir os dois com o leiaute oficial. Os outros eventos ficam guardados e não mudam a situação da nota.
+A chave da nota está em `chNFSe`. `e101101` é cancelamento e `e105102` é substituição. O programa também trata como cancelamento `e105104` (deferido por análise fiscal) e `e305101` (por ofício), como no Anexo II do leiaute oficial. Os outros eventos ficam guardados e não mudam a situação da nota.
 
 ## Pasta de controle
 
