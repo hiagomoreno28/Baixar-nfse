@@ -164,3 +164,79 @@ fn campo(ui: &mut Ui, janela: &mut Filiais) -> bool {
     }
     clicou || (campo.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
 }
+
+/// Pergunta feita antes do primeiro download da empresa.
+#[derive(Default)]
+pub struct Pergunta {
+    digitado: String,
+    erro: bool,
+    ja_abriu: bool,
+}
+
+/// Janela da pergunta, se estiver aberta. Imagem: `12-quantas-filiais.png`.
+pub fn perguntar(app: &mut App, ui: &mut Ui) {
+    let Some(pergunta) = &mut app.pergunta else {
+        return;
+    };
+    let c = cores(ui);
+    let mut resposta = None;
+    let mut cancelar = false;
+    let modal = Modal::new(Id::unique("quantas filiais"))
+        .backdrop_color(Color32::from_black_alpha(150))
+        .frame(moldura(ui).inner_margin(Margin::same(26)))
+        .show(ui.ctx(), |ui| {
+            ui.set_width(520.0);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let titulo = "Quantas filiais a empresa tem?";
+            texto(ui, titulo, media(23.0), c.texto);
+            let detalhe = "O programa para de procurar assim que achar todas. Só pergunta uma vez.";
+            texto(ui, detalhe, normal(13.0), c.texto_secundario);
+            ui.add_space(12.0);
+            let campo = ui.add(
+                TextEdit::singleline(&mut pergunta.digitado)
+                    .hint_text("Sem contar a matriz. Se não tiver, 0")
+                    .font(normal(15.0))
+                    .margin(Margin::symmetric(12, 12))
+                    .desired_width(f32::INFINITY),
+            );
+            if !pergunta.ja_abriu {
+                pergunta.ja_abriu = true;
+                campo.request_focus();
+            }
+            if campo.changed() {
+                pergunta.erro = false;
+            }
+            let enter = campo.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if pergunta.erro {
+                texto(ui, "Digite só o número, como 3.", normal(13.0), c.erro);
+            } else {
+                nota_de_rodape(ui, "Se não souber, a procura leva cerca de meio minuto.");
+            }
+            ui.add_space(12.0);
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), ALTURA_DO_BOTAO),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if Botao::novo("Continuar").principal().mostrar(ui) || enter {
+                        match pergunta.digitado.trim().parse() {
+                            Ok(quantas @ 0..=9998) => resposta = Some(Some(quantas)),
+                            _ => {
+                                pergunta.erro = true;
+                                pergunta.ja_abriu = false;
+                            }
+                        }
+                    }
+                    if Botao::novo("Não sei").mostrar(ui) {
+                        resposta = Some(None);
+                    }
+                    cancelar = Botao::novo("Cancelar").mostrar(ui);
+                },
+            );
+        });
+    if let Some(quantas) = resposta {
+        app.respondeu_quantas(ui.ctx(), quantas);
+    } else if cancelar || modal.should_close() {
+        app.pergunta = None;
+    }
+}

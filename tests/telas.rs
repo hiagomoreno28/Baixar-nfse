@@ -91,6 +91,15 @@ impl Pessoa {
         self.janela.step();
     }
 
+    /// Primeiro download da empresa, com a resposta de quantas filiais ela tem.
+    fn baixar_com_filiais(&mut self, botao: &str, quantas: &str) {
+        self.clicar(botao);
+        self.ver("Quantas filiais a empresa tem?");
+        self.janela.step();
+        self.janela.event(egui::Event::Text(quantas.into()));
+        self.clicar("Continuar");
+    }
+
     /// Pela lista de empresas, já aberta.
     fn escolher_a_padaria(&mut self) {
         self.ver("Padaria Modelo Ltda, 99.999.001/0001-00, ");
@@ -112,7 +121,7 @@ impl Pessoa {
 #[test]
 fn da_primeira_vez_ate_a_planilha() {
     let mut p = Pessoa::com_empresa(|_| {});
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "0");
     p.ver("Download concluído");
     // Doze notas: a cada três, uma prestada.
     p.ver("notas de");
@@ -160,7 +169,7 @@ fn da_primeira_vez_ate_a_planilha() {
 fn segunda_consulta_na_mesma_hora_avisa_o_intervalo() {
     let mut p = Pessoa::com_empresa(|s| s.quantas = 1);
     p.clicar("XML");
-    p.clicar("Baixar XML");
+    p.baixar_com_filiais("Baixar XML", "0");
     p.ver("XMLs salvos");
     assert_eq!(contar(&p.servicos.principal(), "pdf"), 0);
     p.clicar("Baixar outra empresa");
@@ -182,7 +191,7 @@ fn filial_tem_a_sua_pasta_e_a_sua_lista() {
         s.quantas = 3;
         s.da_filial = 2;
     });
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "1");
     p.ver("Download concluído");
     let filial = "Padaria Modelo Ltda - 99999001000230";
     assert_eq!(contar(&p.servicos.principal().join(filial), "pdf"), 2);
@@ -210,8 +219,9 @@ fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
     p.ver("Matriz e filiais, 2 CNPJs, Escolhido");
     p.clicar("Pronto");
     p.ver("Matriz e 1 filial, certificado válido até");
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "3");
     p.ver("Download concluído");
+    p.ver("1 das 3 filiais apareceu no Portal");
     // Doze da matriz e cinco da filial.
     p.ver("Matriz, 99.999.001/0001-00, 12, 4, 8");
     p.ver("Filial 0002, 99.999.001/0002-30, 5, 0, 5");
@@ -244,7 +254,9 @@ fn filial_aparece_sem_ninguem_informar() {
     p.clicar("Matriz e filiais");
     p.ver("Matriz e filiais, Procura no Portal, Escolhido");
     p.clicar("Pronto");
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "duas");
+    p.ver("Digite só o número, como 3.");
+    p.clicar("Não sei");
     p.ver("Download concluído");
     p.ver("Matriz, 99.999.001/0001-00, 12, 4, 8");
     p.ver("Filial 0002, 99.999.001/0002-30, 5, 0, 5");
@@ -264,7 +276,7 @@ fn filial_aparece_sem_ninguem_informar() {
 #[test]
 fn parar_volta_e_continua_depois() {
     let mut p = Pessoa::com_empresa(|s| s.demora = Duration::from_millis(300));
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "0");
     p.clicar("Parar");
     p.ver("Download interrompido");
     assert_eq!(p.tela(), Tela::Baixar);
@@ -275,7 +287,7 @@ fn parar_volta_e_continua_depois() {
 #[test]
 fn quem_esta_em_outra_tela_nao_e_interrompido() {
     let mut p = Pessoa::com_empresa(|s| s.demora = Duration::from_millis(100));
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "0");
     p.clicar("Certificados");
     p.ver("Vence em 18 dias");
     p.ate("os PDFs", |p| contar(&p.servicos.principal(), "pdf") == 12);

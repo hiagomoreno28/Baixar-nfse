@@ -81,7 +81,7 @@ impl Cenario {
                 competencia: NOVEMBRO,
                 notas: FiltroNotas::Ambas,
                 arquivos: Arquivos::XmlEPdf,
-                procurar_filiais: false,
+                procurar_filiais: Procurar::Nao,
             },
             principal,
             portal: PortalFalso {
@@ -555,9 +555,12 @@ impl Portal for ComFiliais {
     }
 }
 
-fn procurar(recusadas: std::ops::Range<u32>) -> (Vec<String>, Option<String>, bool) {
+fn procurar(
+    quais: Procurar,
+    recusadas: std::ops::Range<u32>,
+) -> (Vec<String>, Option<String>, bool) {
     let mut c = Cenario::novo(vec![]);
-    c.pedido.procurar_filiais = true;
+    c.pedido.procurar_filiais = quais;
     let meios = Meios {
         gerar_pdf: &|_, _| Ok(vec![]),
         espera: Duration::ZERO,
@@ -587,14 +590,28 @@ fn procurar(recusadas: std::ops::Range<u32>) -> (Vec<String>, Option<String>, bo
 #[test]
 fn acha_as_filiais_sem_ninguem_informar() {
     let esperadas = vec!["Filial 0003".to_string(), "Filial 0017".into()];
-    assert_eq!(procurar(0..0), (esperadas.clone(), None, true));
+    assert_eq!(
+        procurar(Procurar::Todas, 0..0),
+        (esperadas.clone(), None, true)
+    );
     // Número que o Portal recusa não encerra a procura.
-    assert_eq!(procurar(4..9), (esperadas, None, true));
+    assert_eq!(procurar(Procurar::Todas, 4..9), (esperadas, None, true));
+}
+
+#[test]
+fn procura_para_quando_acha_as_que_a_pessoa_disse() {
+    let com = |quantas| procurar(Procurar::Quantas(quantas), 0..0).0;
+    assert!(com(0).is_empty());
+    // A 0017 fica de fora: depois da 0003 não pergunta mais nada.
+    assert_eq!(com(1), ["Filial 0003"]);
+    assert_eq!(com(2), ["Filial 0003", "Filial 0017"]);
+    // Disse mais do que o Portal tem: desiste como quem não sabe.
+    assert_eq!(com(5), ["Filial 0003", "Filial 0017"]);
 }
 
 #[test]
 fn procura_toda_recusada_avisa_e_fica_para_depois() {
-    let (achadas, falha, terminou) = procurar(1..9999);
+    let (achadas, falha, terminou) = procurar(Procurar::Todas, 1..9999);
     assert!(achadas.is_empty() && !terminou);
     assert!(falha.is_some_and(|motivo| motivo.contains("E9999")));
 }

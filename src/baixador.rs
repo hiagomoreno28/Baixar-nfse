@@ -12,7 +12,8 @@
 //! pelo CNPJ dela, uma depois da outra, e a que falhar não impede as outras.
 //!
 //! O Portal não informa quais filiais existem. Com `procurar_filiais`, o programa pergunta por
-//! um número depois do outro e baixa as que tiverem nota.
+//! um número depois do outro e baixa as que tiverem nota. Se a pessoa disse quantas são, para
+//! assim que achar todas.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -46,7 +47,16 @@ pub struct Pedido {
     pub competencia: Competencia,
     pub notas: FiltroNotas,
     pub arquivos: Arquivos,
-    pub procurar_filiais: bool,
+    pub procurar_filiais: Procurar,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Procurar {
+    Nao,
+    /// Até passar por vários números seguidos sem nota.
+    Todas,
+    /// Quantas a empresa tem, sem contar a matriz.
+    Quantas(u32),
 }
 
 /// Outro estabelecimento a consultar no mesmo download.
@@ -334,7 +344,7 @@ impl<'a> Download<'a> {
             .iter()
             .map(|o| (o.empresa.clone(), &*o.portal))
             .collect();
-        if !lista.is_empty() || self.pedido.procurar_filiais {
+        if !lista.is_empty() || self.pedido.procurar_filiais != Procurar::Nao {
             self.avisar(Andamento::Consultando(self.pedido.empresa.clone()));
         }
         if !self.consultar_se_puder(&mut baixadas)? {
@@ -342,7 +352,7 @@ impl<'a> Download<'a> {
         }
 
         let mut falha_da_procura = None;
-        if self.pedido.procurar_filiais {
+        if self.pedido.procurar_filiais != Procurar::Nao {
             let Some(procura) = self.procurar_filiais(&lista) else {
                 return Ok(Fim::Parado);
             };
@@ -380,8 +390,14 @@ impl<'a> Download<'a> {
         let mut procura = Procura::default();
         let (mut sem_nota, mut respondeu) = (0, false);
         let mut recusa = None;
+        let desta = &self.pedido.empresa.documento;
+        let conhecidas_agora = conhecidas.iter().map(|(e, _)| &e.documento).chain([desta]);
+        let mut filiais = conhecidas_agora.filter(|cnpj| !cnpj.e_matriz()).count();
         for ordem in 1..=9999 {
-            if sem_nota == SEM_FILIAL {
+            // A matriz é sempre conferida, porque o certificado pode ser de uma filial.
+            let achou_todas = ordem > 1
+                && matches!(self.pedido.procurar_filiais, Procurar::Quantas(n) if filiais >= n as usize);
+            if achou_todas || sem_nota == SEM_FILIAL {
                 break;
             }
             // Erro aqui é o número da própria empresa consultada.
@@ -402,6 +418,7 @@ impl<'a> Download<'a> {
                 Ok(Some(_)) => {
                     respondeu = true;
                     sem_nota = 0;
+                    filiais += usize::from(!cnpj.e_matriz());
                     self.avisar(Andamento::FilialAchada(cnpj.clone()));
                     procura.achadas.push(cnpj);
                 }

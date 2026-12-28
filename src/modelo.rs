@@ -88,6 +88,10 @@ impl Documento {
         este.len() == 14 && outro.len() == 14 && este != outro && este[..8] == outro[..8]
     }
 
+    pub fn e_matriz(&self) -> bool {
+        self.estabelecimento().as_deref() == Some("Matriz")
+    }
+
     /// `Matriz` ou `Filial 0002`, pelo número depois da barra. `None` se não for CNPJ.
     pub fn estabelecimento(&self) -> Option<String> {
         let puro = self.normalizado();

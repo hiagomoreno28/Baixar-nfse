@@ -27,6 +27,8 @@ pub struct Config {
     pub filiais: BTreeSet<String>,
     /// Dia da última procura de filiais no Portal, pelos 8 primeiros caracteres do CNPJ.
     pub procuras: BTreeMap<String, String>,
+    /// Quantas filiais a pessoa disse que a empresa tem, pelos 8 primeiros caracteres do CNPJ.
+    pub quantas_filiais: BTreeMap<String, u32>,
     /// O mais recente primeiro.
     pub ultimos: Vec<UltimoDownload>,
 }
@@ -72,14 +74,27 @@ impl Config {
         gravar(arquivo, &json)
     }
 
-    /// Falso também para quem não tem CNPJ.
+    /// Falso também para quem não tem CNPJ. Quem disse quantas são só procura uma vez.
     pub fn falta_procurar_filiais(&self, cnpj: &Documento, hoje: NaiveDate) -> bool {
         let Some(raiz) = cnpj.raiz() else {
             return false;
         };
         let ultima = self.procuras.get(&raiz).and_then(|dia| dia.parse().ok());
         ultima.is_none_or(|dia: NaiveDate| {
-            !(0..DIAS_ENTRE_PROCURAS).contains(&(hoje - dia).num_days())
+            self.quantas_filiais(cnpj).is_none()
+                && !(0..DIAS_ENTRE_PROCURAS).contains(&(hoje - dia).num_days())
+        })
+    }
+
+    /// Quantas filiais a pessoa disse que a empresa tem.
+    pub fn quantas_filiais(&self, cnpj: &Documento) -> Option<u32> {
+        self.quantas_filiais.get(&cnpj.raiz()?).copied()
+    }
+
+    /// Falta procurar e falta perguntar quantas são.
+    pub fn falta_perguntar(&self, cnpj: &Documento) -> bool {
+        cnpj.raiz().is_some_and(|raiz| {
+            !self.procuras.contains_key(&raiz) && !self.quantas_filiais.contains_key(&raiz)
         })
     }
 
@@ -155,9 +170,13 @@ mod testes {
         let dia = |d| NaiveDate::from_ymd_opt(2026, 12, d).unwrap();
         let mut config = Config::default();
         assert!(config.falta_procurar_filiais(&matriz, dia(1)));
+        assert!(config.falta_perguntar(&matriz));
         config.procurou_filiais(&matriz, dia(1));
+        assert!(!config.falta_perguntar(&filial));
         assert!(!config.falta_procurar_filiais(&filial, dia(30)));
         assert!(config.falta_procurar_filiais(&matriz, dia(31)));
+        config.quantas_filiais.insert("99999001".into(), 3);
+        assert!(!config.falta_procurar_filiais(&matriz, dia(31)));
         assert!(!config.falta_procurar_filiais(&Documento("12345678909".into()), dia(1)));
     }
 

@@ -11,7 +11,7 @@ use chrono::Local;
 use eframe::egui::{self, Context};
 
 use crate::acervo::{self, Guardada};
-use crate::baixador::{self, Andamento, Fim, Outro, Pedido};
+use crate::baixador::{self, Andamento, Fim, Outro, Pedido, Procurar};
 use crate::certificado::{self, Certificado, Validade};
 use crate::config::{Config, UltimoDownload};
 use crate::dominio::{self, Lancamento, Linha};
@@ -21,7 +21,11 @@ use crate::pastas;
 use crate::servicos::{DoWindows, Servicos};
 use crate::tarefa::{Tarefa, terminou};
 use crate::telas::{
-    self, Tela, certificados::Importacao, escolher::Escolha, filiais::Filiais, notas::Visor,
+    self, Tela,
+    certificados::Importacao,
+    escolher::Escolha,
+    filiais::{Filiais, Pergunta},
+    notas::Visor,
 };
 use crate::tema::{self, Aparencia};
 
@@ -40,6 +44,8 @@ pub struct App {
     pub(crate) escolha: Option<Escolha>,
     /// Janela de matriz e filiais, da empresa escolhida.
     pub(crate) filiais: Option<Filiais>,
+    /// Quantas filiais a empresa tem, antes do primeiro download.
+    pub(crate) pergunta: Option<Pergunta>,
     pub(crate) importacao: Option<Importacao>,
     escolhendo_pasta: Option<Tarefa<Option<PathBuf>>>,
 
@@ -97,6 +103,8 @@ pub(crate) struct Download {
     pub consultando: Option<String>,
     achadas: Vec<Documento>,
     procurou: bool,
+    /// Quantas a pessoa disse e quantas o Portal tem, se forem menos.
+    faltaram: Option<(u32, usize)>,
     pub conectado: bool,
     /// Quando o Portal pediu para esperar.
     pub espera: Option<Duration>,
@@ -122,6 +130,8 @@ pub(crate) struct Concluido {
     pub pedido: Pedido,
     pub certificado: Certificado,
     pub outros: Vec<Certificado>,
+    /// Filiais que a pessoa disse que a empresa tem e as que têm nota, se forem menos.
+    pub faltaram: Option<(u32, usize)>,
     pub fim: Fim,
 }
 
@@ -215,6 +225,7 @@ impl App {
             lendo_certificados: None,
             escolha: None,
             filiais: None,
+            pergunta: None,
             importacao: None,
             escolhendo_pasta: None,
             empresa: None,
@@ -449,6 +460,32 @@ impl App {
     }
 
     pub(crate) fn baixar(&mut self, ctx: &Context) {
+        let Some(cnpj) = self.empresa.as_ref().map(|c| &c.cnpj) else {
+            return;
+        };
+        if !self.vai_procurar_filiais() {
+            self.baixar_procurando(ctx, Procurar::Nao);
+        } else if self.config.falta_perguntar(cnpj) {
+            self.pergunta = Some(Pergunta::default());
+        } else {
+            let quantas = self.config.quantas_filiais(cnpj);
+            self.baixar_procurando(ctx, quantas.map_or(Procurar::Todas, Procurar::Quantas));
+        }
+    }
+
+    /// `None` se a pessoa não sabe quantas são.
+    pub(crate) fn respondeu_quantas(&mut self, ctx: &Context, quantas: Option<u32>) {
+        self.pergunta = None;
+        if let (Some(quantas), Some(raiz)) =
+            (quantas, self.empresa.as_ref().and_then(|c| c.cnpj.raiz()))
+        {
+            self.config.quantas_filiais.insert(raiz, quantas);
+            self.salvar_config();
+        }
+        self.baixar_procurando(ctx, quantas.map_or(Procurar::Todas, Procurar::Quantas));
+    }
+
+    fn baixar_procurando(&mut self, ctx: &Context, procurar_filiais: Procurar) {
         let (Some(certificado), Some(empresa), Some(principal)) = (
             self.empresa.clone(),
             self.pessoa(),
@@ -462,7 +499,7 @@ impl App {
             competencia: self.competencia,
             notas: self.filtro,
             arquivos: self.arquivos,
-            procurar_filiais: self.vai_procurar_filiais(),
+            procurar_filiais,
         };
         self.iniciar(ctx, pedido, certificado, self.outros());
     }
@@ -519,6 +556,7 @@ impl App {
             consultando: None,
             achadas: Vec::new(),
             procurou: false,
+            faltaram: None,
             conectado: false,
             espera: None,
             baixadas: None,
@@ -597,6 +635,7 @@ impl App {
                     pedido: download.pedido,
                     certificado: download.certificado,
                     outros: download.outros,
+                    faltaram: download.faltaram,
                     fim,
                 });
                 etapa
@@ -619,9 +658,18 @@ impl App {
         }
         if download.procurou {
             let cnpj = &download.certificado.cnpj;
-            self.config
-                .procurou_filiais(cnpj, Local::now().date_naive());
-            download.pedido.procurar_filiais = false;
+            let quantas = match download.pedido.procurar_filiais {
+                Procurar::Quantas(quantas) => Some(quantas),
+                Procurar::Nao | Procurar::Todas => None,
+            };
+            let hoje = Local::now().date_naive();
+            self.config.procurou_filiais(cnpj, hoje);
+            let filiais = download.outros.iter().chain([&download.certificado]);
+            let com_nota = filiais.filter(|c| !c.cnpj.e_matriz()).count();
+            download.faltaram = quantas
+                .filter(|quantas| *quantas as usize > com_nota)
+                .map(|quantas| (quantas, com_nota));
+            download.pedido.procurar_filiais = Procurar::Nao;
         }
         self.salvar_config();
     }
