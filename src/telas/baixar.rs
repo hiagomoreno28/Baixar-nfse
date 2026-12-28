@@ -29,10 +29,16 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     ultimos(app, ui);
 }
 
-pub fn detalhe_do(certificado: &Certificado) -> String {
+/// Uma linha para o cartão da empresa. Com outros estabelecimentos, diz quantos são.
+pub fn detalhe_do(certificado: &Certificado, outros: usize) -> String {
+    let quem = match (certificado.cnpj.estabelecimento().as_deref(), outros) {
+        (_, 0) => certificado.cnpj.formatado(),
+        (Some("Matriz"), 1) => "Matriz e 1 filial".into(),
+        (Some("Matriz"), n) => format!("Matriz e {n} filiais"),
+        (_, n) => format!("{} estabelecimentos", n + 1),
+    };
     format!(
-        "{}, certificado válido até {}",
-        certificado.cnpj.formatado(),
+        "{quem}, certificado válido até {}",
         certificado.validade.format("%d/%m/%Y")
     )
 }
@@ -41,7 +47,7 @@ fn empresa(app: &mut App, ui: &mut Ui) {
     let (nome, detalhe, botao) = match &app.empresa {
         Some(certificado) => (
             certificado.pessoa().nome_com_filial(),
-            detalhe_do(certificado),
+            detalhe_do(certificado, app.outros().len()),
             "Trocar empresa",
         ),
         None => (
@@ -111,6 +117,9 @@ fn escolhas(app: &mut App, ui: &mut Ui) {
         ui.add_space(14.0);
 
         let destino = match (&app.destino, &app.empresa) {
+            (Some(_), _) if !app.outros().is_empty() => {
+                "Cada CNPJ vai para a sua pasta, dentro da pasta principal.".into()
+            }
             (Some(pasta), _) => pasta.display().to_string(),
             (None, Some(_)) => "Procurando a pasta da empresa".into(),
             (None, None) => "Escolha a empresa para ver a pasta de destino.".into(),

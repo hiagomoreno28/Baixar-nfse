@@ -77,17 +77,12 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
                         return;
                     }
                 };
-                let servem: Vec<&Certificado> = todos
+                let achados: Vec<&Certificado> = todos
                     .iter()
-                    .filter(|x| x.validade_em(hoje) != Validade::Vencido)
-                    .collect();
-                let achados: Vec<&Certificado> = servem
-                    .iter()
-                    .copied()
                     .filter(|x| x.combina_com(&escolha.busca))
                     .collect();
                 if achados.is_empty() {
-                    let vazio = if servem.is_empty() {
+                    let vazio = if todos.is_empty() {
                         "Nenhum certificado válido neste computador. Importe um .pfx em \
                          Certificados."
                     } else {

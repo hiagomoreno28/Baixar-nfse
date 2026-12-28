@@ -90,6 +90,10 @@ impl Cenario {
     }
 
     fn baixar(&self) -> Resultado<Fim> {
+        self.baixar_com_outros(&[])
+    }
+
+    fn baixar_com_outros(&self, outros: &[Outro]) -> Resultado<Fim> {
         let meios = Meios {
             gerar_pdf: &|_, situacao| {
                 if self.pdf_falha.get() {
@@ -101,7 +105,14 @@ impl Cenario {
             espera: Duration::ZERO,
         };
         let (envia, _recebe) = mpsc::channel();
-        baixar_com(&meios, &self.portal, &self.pedido, &envia, &self.parar)
+        baixar_com(
+            &meios,
+            &self.portal,
+            &self.pedido,
+            outros,
+            &envia,
+            &self.parar,
+        )
     }
 
     fn controle(&self) -> Controle {
@@ -270,7 +281,7 @@ fn queda_no_meio_nao_perde_nem_duplica() {
         espera: Duration::ZERO,
     };
     let (envia, _recebe) = mpsc::channel();
-    let fim = baixar_com(&meios, &Cai(&c.portal), &c.pedido, &envia, &c.parar);
+    let fim = baixar_com(&meios, &Cai(&c.portal), &c.pedido, &[], &envia, &c.parar);
     assert!(matches!(fim, Err(Erro::PortalForaDoAr)));
     assert_eq!(c.controle().ultimo_nsu, 2);
     assert_eq!(c.controle().pendentes.len(), 2);
@@ -441,6 +452,68 @@ fn cancelamento_posterior_chega_a_filial() {
     );
     let gravadas = controle_da_filial(&c).gravadas;
     assert_eq!(gravadas[&chave(1)].pdf, Some(Situacao::Cancelada));
+}
+
+/// Filial com a consulta dela, como na opção de baixar todos juntos.
+fn a_filial(portal: impl Portal + 'static) -> Outro {
+    Outro {
+        empresa: Pessoa {
+            documento: Documento(FILIAL.into()),
+            nome: "Padaria Modelo Ltda".into(),
+        },
+        portal: Box::new(portal),
+    }
+}
+
+struct Recusa;
+
+impl Portal for Recusa {
+    fn consultar(&self, _: &Documento, _: u64) -> Resultado<Vec<DocumentoBaixado>> {
+        Err(Erro::SemProcuracao)
+    }
+}
+
+#[test]
+fn matriz_e_filial_no_mesmo_download() {
+    let c = Cenario::novo(vec![nota(1, 1, "2026-11-30")]);
+    let da_consulta = || {
+        a_filial(PortalFalso {
+            documentos: RefCell::new(vec![
+                nota_da_filial(1, 2, "2026-11-30"),
+                nota_da_filial(2, 3, "2026-11-30"),
+            ]),
+            falhas: Cell::new(0),
+            consultas: Cell::new(0),
+        })
+    };
+    // A matriz já foi baixada há pouco e está no intervalo de 1 hora. A filial, não.
+    concluido(c.baixar());
+    let juntas = filiais(c.baixar_com_outros(&[da_consulta()]));
+    assert_eq!(juntas[0].notas.len(), 2);
+    assert_eq!(c.arquivos("2026-11").len(), 2);
+    assert_eq!(da_filial(&c, "2026-11").len(), 4);
+    assert_eq!(controle_da_filial(&c).ultimo_nsu, 2);
+    assert_eq!(c.controle().ultimo_nsu, 1);
+    let de_novo = c.baixar_com_outros(&[da_consulta()]);
+    assert!(matches!(de_novo, Ok(Fim::NenhumaNotaNova { .. })));
+}
+
+#[test]
+fn filial_recusada_nao_impede_a_matriz() {
+    let c = Cenario::novo(vec![nota(1, 1, "2026-11-30")]);
+    let Fim::Concluido {
+        notas,
+        filiais,
+        falhas,
+        ..
+    } = c.baixar_com_outros(&[a_filial(Recusa)]).unwrap()
+    else {
+        panic!("não concluiu");
+    };
+    assert_eq!((notas.len(), filiais.len()), (1, 0));
+    assert_eq!(falhas[0].0.documento.0, FILIAL);
+    assert_eq!(falhas[0].1, Erro::SemProcuracao.to_string());
+    assert_eq!(c.arquivos("2026-11").len(), 2);
 }
 
 #[test]

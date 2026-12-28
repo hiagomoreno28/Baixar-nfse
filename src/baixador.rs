@@ -7,6 +7,9 @@
 //! A consulta de um CNPJ pode trazer notas de outros estabelecimentos da mesma empresa. Entre
 //! as duas fases, cada nota vai para o controle do estabelecimento que aparece nela, e a
 //! segunda fase roda para cada um, como se ele tivesse sido baixado sozinho.
+//!
+//! Quem quer matriz e filiais juntas manda as filiais em `baixar`. Cada uma é consultada
+//! pelo CNPJ dela, uma depois da outra, e a que falhar não impede as outras.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -40,8 +43,16 @@ pub struct Pedido {
     pub arquivos: Arquivos,
 }
 
+/// Outro estabelecimento a consultar no mesmo download.
+pub struct Outro {
+    pub empresa: Pessoa,
+    pub portal: Box<dyn Portal>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Andamento {
+    /// Só quando há mais de um estabelecimento.
+    Consultando(Pessoa),
     Conectado,
     /// O Portal não respondeu ou pediu pausa. O download continua depois da espera.
     Aguardando {
@@ -74,8 +85,10 @@ pub enum Fim {
         chaves_sem_pdf: Vec<String>,
         /// Notas novas que foram para a pasta de outros meses.
         outros_meses: Vec<(Competencia, usize)>,
-        /// Outros estabelecimentos da empresa com notas da competência.
+        /// Outros estabelecimentos: os que foram pedidos e os que têm notas da competência.
         filiais: Vec<DaFilial>,
+        /// Estabelecimentos pedidos que não puderam ser consultados, com o motivo.
+        falhas: Vec<(Pessoa, String)>,
         /// Documentos que ficaram só na pasta de controle, porque o programa não os entendeu
         /// ou porque a empresa não aparece neles.
         nao_organizados: usize,
@@ -108,6 +121,7 @@ struct Meios<'a> {
 pub fn baixar(
     portal: &dyn Portal,
     pedido: &Pedido,
+    outros: &[Outro],
     andamento: &Sender<Andamento>,
     parar: &AtomicBool,
 ) -> Resultado<Fim> {
@@ -116,20 +130,21 @@ pub fn baixar(
         entre_consultas: Duration::from_millis(1500),
         espera: Duration::from_secs(10),
     };
-    baixar_com(&meios, portal, pedido, andamento, parar)
+    baixar_com(&meios, portal, pedido, outros, andamento, parar)
 }
 
 fn baixar_com(
     meios: &Meios<'_>,
     portal: &dyn Portal,
     pedido: &Pedido,
+    outros: &[Outro],
     andamento: &Sender<Andamento>,
     parar: &AtomicBool,
 ) -> Resultado<Fim> {
     if !pedido.pasta_principal.is_dir() {
         return Err(Erro::PastaInacessivel);
     }
-    Download::abrir(meios, portal, pedido.clone(), andamento, parar)?.executar()
+    Download::abrir(meios, portal, pedido.clone(), andamento, parar)?.executar(outros)
 }
 
 /// Um estabelecimento, travado enquanto o download dura.
@@ -142,7 +157,16 @@ struct Download<'a> {
     _trava: Trava,
     controle: Controle,
     recebeu: bool,
+    /// A pessoa pediu este estabelecimento, então ele aparece no resultado mesmo sem nota.
+    escolhido: bool,
     nao_organizados: usize,
+}
+
+/// Notas novas, somando os estabelecimentos.
+#[derive(Default)]
+struct Baixadas {
+    total: usize,
+    da_competencia: usize,
 }
 
 /// XMLs que já estão na pasta da empresa e o que falta fazer com eles.
@@ -164,7 +188,11 @@ struct Leitura {
 }
 
 /// Segunda fase, para a empresa consultada e os outros estabelecimentos dela.
-fn organizar(consultada: Download<'_>, filiais: Vec<Download<'_>>) -> Resultado<Fim> {
+fn organizar(
+    consultada: Download<'_>,
+    filiais: Vec<Download<'_>>,
+    falhas: Vec<(Pessoa, String)>,
+) -> Resultado<Fim> {
     let mut todos = vec![consultada];
     todos.extend(filiais);
     let mut preparos = Vec::new();
@@ -208,7 +236,8 @@ fn organizar(consultada: Download<'_>, filiais: Vec<Download<'_>>) -> Resultado<
         });
     }
 
-    let nada_novo = !todos.iter().any(|d| d.recebeu)
+    let nada_novo = falhas.is_empty()
+        && !todos.iter().any(|d| d.recebeu)
         && !preparos
             .iter()
             .any(|p| p.criou || !p.chaves_sem_pdf.is_empty());
@@ -216,22 +245,25 @@ fn organizar(consultada: Download<'_>, filiais: Vec<Download<'_>>) -> Resultado<
         return Ok(Fim::NenhumaNotaNova { liberado_em });
     }
     let nao_organizados = todos.iter().map(|d| d.nao_organizados).sum();
-    let mut cada_um = todos
-        .iter()
-        .zip(preparos)
-        .map(|(download, preparo)| DaFilial {
+    let mut cada_um = todos.iter().zip(preparos).map(|(download, preparo)| {
+        let estabelecimento = DaFilial {
             empresa: download.pedido.empresa.clone(),
             notas: download
                 .pedidas(&preparo.leituras)
                 .map(|l| l.nota.clone())
                 .collect(),
             chaves_sem_pdf: preparo.chaves_sem_pdf,
-        });
-    let Some(DaFilial {
-        notas,
-        chaves_sem_pdf,
-        ..
-    }) = cada_um.next()
+        };
+        (estabelecimento, download.escolhido)
+    });
+    let Some((
+        DaFilial {
+            notas,
+            chaves_sem_pdf,
+            ..
+        },
+        _,
+    )) = cada_um.next()
     else {
         unreachable!("a empresa consultada é sempre a primeira")
     };
@@ -240,8 +272,13 @@ fn organizar(consultada: Download<'_>, filiais: Vec<Download<'_>>) -> Resultado<
         chaves_sem_pdf,
         outros_meses: outros_meses.into_iter().collect(),
         filiais: cada_um
-            .filter(|f| !f.notas.is_empty() || !f.chaves_sem_pdf.is_empty())
+            .filter(|(f, escolhido)| {
+                let falhou = falhas.iter().any(|(e, _)| *e == f.empresa);
+                *escolhido && !falhou || !f.notas.is_empty() || !f.chaves_sem_pdf.is_empty()
+            })
+            .map(|(f, _)| f)
             .collect(),
+        falhas,
         nao_organizados,
     })
 }
@@ -266,24 +303,53 @@ impl<'a> Download<'a> {
             _trava: trava,
             controle,
             recebeu: false,
+            escolhido: false,
             nao_organizados: 0,
         })
     }
 
-    fn executar(mut self) -> Resultado<Fim> {
-        // Dentro da 1 hora não consulta, mas ainda organiza o que já está guardado.
-        if self.liberado_em().is_none() && !self.consultar_tudo()? {
+    fn executar(mut self, outros: &'a [Outro]) -> Resultado<Fim> {
+        let mut baixadas = Baixadas::default();
+        if !outros.is_empty() {
+            self.avisar(Andamento::Consultando(self.pedido.empresa.clone()));
+        }
+        if !self.consultar_se_puder(&mut baixadas)? {
             return Ok(Fim::Parado);
         }
-        let filiais = self.separar_filiais()?;
-        organizar(self, filiais)
+
+        let mut abertas = BTreeMap::new();
+        let mut falhas = Vec::new();
+        for Outro { empresa, portal } in outros {
+            self.avisar(Andamento::Consultando(empresa.clone()));
+            let mut filial = self.filial(empresa.clone())?;
+            filial.portal = &**portal;
+            filial.escolhido = true;
+            match filial.consultar_se_puder(&mut baixadas) {
+                Ok(true) => {}
+                Ok(false) => return Ok(Fim::Parado),
+                // O que já estava guardado dela ainda vai para a pasta.
+                Err(erro) => falhas.push((empresa.clone(), erro.to_string())),
+            }
+            abertas.insert(empresa.documento.normalizado(), filial);
+        }
+
+        let filiais = self.separar_filiais(abertas)?;
+        organizar(self, filiais, falhas)
+    }
+
+    /// Dentro da 1 hora não consulta, mas ainda organiza o que já está guardado. Devolve falso
+    /// se a pessoa mandou parar.
+    fn consultar_se_puder(&mut self, baixadas: &mut Baixadas) -> Resultado<bool> {
+        Ok(self.liberado_em().is_some() || self.consultar_tudo(baixadas)?)
     }
 
     /// Passa as notas de outros estabelecimentos para o controle deles. Devolve todos os que
-    /// já apareceram na consulta deste CNPJ.
-    fn separar_filiais(&mut self) -> Resultado<Vec<Self>> {
-        let mut filiais = BTreeMap::new();
+    /// já apareceram na consulta deste CNPJ, além das que vieram abertas.
+    fn separar_filiais(&mut self, mut filiais: BTreeMap<String, Self>) -> Resultado<Vec<Self>> {
         for (cnpj, nome) in &self.controle.filiais {
+            if filiais.contains_key(cnpj) {
+                continue;
+            }
             let empresa = Pessoa {
                 documento: Documento(cnpj.clone()),
                 nome: nome.clone(),
@@ -359,8 +425,7 @@ impl<'a> Download<'a> {
     }
 
     /// Devolve falso se a pessoa mandou parar.
-    fn consultar_tudo(&mut self) -> Resultado<bool> {
-        let (mut total, mut da_competencia) = (0, 0);
+    fn consultar_tudo(&mut self, baixadas: &mut Baixadas) -> Resultado<bool> {
         let mut conectado = false;
         loop {
             let ultimo = self.controle.ultimo_nsu;
@@ -381,8 +446,8 @@ impl<'a> Download<'a> {
             for documento in lote.iter().filter(|d| d.nsu > ultimo) {
                 maior = maior.max(documento.nsu);
                 if let Some(competencia) = self.guardar(documento)? {
-                    total += 1;
-                    da_competencia += usize::from(competencia == self.pedido.competencia);
+                    baixadas.total += 1;
+                    baixadas.da_competencia += usize::from(competencia == self.pedido.competencia);
                 }
             }
             if maior == ultimo {
@@ -396,8 +461,8 @@ impl<'a> Download<'a> {
             self.salvar()?;
             self.recebeu = true;
             self.avisar(Andamento::NotasBaixadas {
-                total,
-                da_competencia,
+                total: baixadas.total,
+                da_competencia: baixadas.da_competencia,
             });
             if !self.esperar(self.meios.entre_consultas) {
                 return Ok(false);

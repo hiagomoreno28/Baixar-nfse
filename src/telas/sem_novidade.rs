@@ -29,7 +29,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     let trocar = cartao_da_empresa(
         ui,
         &certificado.pessoa().nome_com_filial(),
-        &detalhe_do(certificado),
+        &detalhe_do(certificado, concluido.outros.len()),
         |ui| Botao::novo("Trocar empresa").mostrar(ui),
     );
     ui.add_space(20.0);

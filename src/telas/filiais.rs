@@ -30,12 +30,15 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         return;
     }
     let da_empresa = app.da_mesma_empresa();
+    let juntas = app.juntas;
+    // Com mais de um, a primeira linha é a de todos.
+    let antes = usize::from(da_empresa.len() > 1);
     let (Some(janela), Some(atual)) = (&mut app.filiais, &app.empresa) else {
         return;
     };
     let c = cores(ui);
-    let cadastrada = app.config.filiais.contains(&atual.cnpj.normalizado());
-    let (mut escolhido, mut incluida) = (None, None);
+    let cadastrada = !juntas && app.config.filiais.contains(&atual.cnpj.normalizado());
+    let (mut clicado, mut incluida) = (None, None);
     let (mut retirar, mut fechar) = (false, false);
     let modal = Modal::new(Id::unique("matriz e filiais"))
         .backdrop_color(Color32::from_black_alpha(150))
@@ -44,7 +47,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
             ui.set_width(600.0);
             ui.spacing_mut().item_spacing.y = 6.0;
             texto(ui, "Matriz e filiais", media(23.0), c.texto);
-            let detalhe = "O Portal entrega as notas de um CNPJ por vez. Escolha qual consultar.";
+            let detalhe = "O Portal separa as notas por CNPJ. Baixe todos juntos ou escolha um.";
             texto(ui, detalhe, normal(13.0), c.texto_secundario);
             ui.add_space(12.0);
 
@@ -53,21 +56,27 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
                 coluna("CNPJ", 0.38),
                 a_direita("", 0.24),
             ];
-            let clicado = ScrollArea::vertical()
+            clicado = ScrollArea::vertical()
                 .max_height(ALTURA_DA_LISTA)
                 .show(ui, |ui| {
-                    tabela(ui, &colunas, da_empresa.len(), true, |i| {
-                        let cnpj = &da_empresa[i].cnpj;
-                        let marca = if *cnpj == atual.cnpj { "Escolhida" } else { "" };
+                    tabela(ui, &colunas, antes + da_empresa.len(), true, |i| {
+                        let marca = |sim| Celula::Texto(if sim { "Escolhido" } else { "" }.into());
+                        if i < antes {
+                            return vec![
+                                Celula::Nome("Todos juntos".into()),
+                                Celula::Texto(format!("{} CNPJs", da_empresa.len())),
+                                marca(juntas),
+                            ];
+                        }
+                        let cnpj = &da_empresa[i - antes].cnpj;
                         vec![
                             Celula::Nome(cnpj.estabelecimento().unwrap_or_default()),
                             Celula::Mono(cnpj.formatado()),
-                            Celula::Texto(marca.into()),
+                            marca(!juntas && *cnpj == atual.cnpj),
                         ]
                     })
                 })
                 .inner;
-            escolhido = clicado.map(|i| da_empresa[i].clone());
 
             ui.add_space(12.0);
             rotulo(ui, "Incluir filial");
@@ -100,7 +109,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
                 Layout::right_to_left(Align::Center),
                 |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
-                    fechar = Botao::novo("Fechar").mostrar(ui);
+                    fechar = Botao::novo("Pronto").principal().mostrar(ui);
                     if cadastrada {
                         let qual = atual.cnpj.estabelecimento().unwrap_or_default();
                         let nome = format!("Retirar {}", qual.to_lowercase());
@@ -109,10 +118,15 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
                 },
             );
         });
-    if let Some(certificado) = escolhido {
-        app.escolheu_empresa(ui.ctx(), certificado);
+    if let Some(i) = clicado {
+        match i.checked_sub(antes) {
+            Some(i) => app.escolheu_so(ui.ctx(), da_empresa[i].clone()),
+            None => app.escolheu_todas(ui.ctx()),
+        }
     } else if let Some(cnpj) = incluida {
         app.incluir_filial(ui.ctx(), cnpj);
+        // Continua aberta, para incluir a próxima.
+        app.filiais = Some(Filiais::default());
     } else if retirar {
         app.retirar_filial(ui.ctx());
     } else if fechar || modal.should_close() {
