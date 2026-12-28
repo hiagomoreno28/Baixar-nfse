@@ -1,5 +1,6 @@
 //! Janela principal: o que está aberto, o que está em andamento e a troca de telas.
 
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,15 +12,17 @@ use eframe::egui::{self, Context};
 
 use crate::acervo::{self, Guardada};
 use crate::baixador::{self, Andamento, Fim, Pedido};
-use crate::certificado::Certificado;
+use crate::certificado::{self, Certificado};
 use crate::config::{Config, UltimoDownload};
 use crate::dominio::{self, Lancamento, Linha};
 use crate::erro::{Erro, Resultado};
-use crate::modelo::{Arquivos, Competencia, FiltroNotas, Pessoa, Tipo};
+use crate::modelo::{Arquivos, Competencia, Documento, FiltroNotas, Pessoa, Tipo};
 use crate::pastas;
 use crate::servicos::{DoWindows, Servicos};
 use crate::tarefa::{Tarefa, terminou};
-use crate::telas::{self, Tela, certificados::Importacao, escolher::Escolha, notas::Visor};
+use crate::telas::{
+    self, Tela, certificados::Importacao, escolher::Escolha, filiais::Filiais, notas::Visor,
+};
 use crate::tema::{self, Aparencia};
 
 pub struct App {
@@ -35,6 +38,8 @@ pub struct App {
     pub(crate) certificados: Resultado<Vec<Certificado>>,
     lendo_certificados: Option<Tarefa<Vec<Certificado>>>,
     pub(crate) escolha: Option<Escolha>,
+    /// Janela de matriz e filiais, da empresa escolhida.
+    pub(crate) filiais: Option<Filiais>,
     pub(crate) importacao: Option<Importacao>,
     escolhendo_pasta: Option<Tarefa<Option<PathBuf>>>,
 
@@ -182,6 +187,7 @@ impl App {
             certificados: Ok(Vec::new()),
             lendo_certificados: None,
             escolha: None,
+            filiais: None,
             importacao: None,
             escolhendo_pasta: None,
             empresa: None,
@@ -301,9 +307,60 @@ impl App {
 
     pub(crate) fn escolheu_empresa(&mut self, ctx: &Context, certificado: Certificado) {
         self.escolha = None;
+        self.filiais = None;
         self.empresa = Some(certificado);
         self.nova_escolha();
         self.mudou_a_escolha(ctx);
+    }
+
+    /// O que dá para consultar: a empresa de cada certificado e as filiais cadastradas.
+    pub(crate) fn estabelecimentos(&self) -> Vec<Certificado> {
+        self.certificados.as_ref().map_or_else(
+            |_| Vec::new(),
+            |lista| certificado::com_filiais(lista, &self.config.filiais),
+        )
+    }
+
+    /// Matriz e filiais da empresa escolhida, uma vez cada.
+    pub(crate) fn da_mesma_empresa(&self) -> Vec<Certificado> {
+        let Some(atual) = &self.empresa else {
+            return Vec::new();
+        };
+        let mut lista = self.estabelecimentos();
+        lista.retain(|c| c.cnpj == atual.cnpj || c.cnpj.e_outro_estabelecimento_de(&atual.cnpj));
+        lista.sort_by_key(|c| (c.cnpj.normalizado(), Reverse(c.validade)));
+        lista.dedup_by(|a, b| a.cnpj == b.cnpj);
+        lista
+    }
+
+    /// Guarda a filial para as próximas vezes e já passa a consultar ela.
+    pub(crate) fn incluir_filial(&mut self, ctx: &Context, cnpj: Documento) {
+        let da_lista = |app: &Self| {
+            let lista = app.da_mesma_empresa();
+            lista.into_iter().find(|c| c.cnpj == cnpj)
+        };
+        // Quem tem certificado próprio já está na lista, sem cadastrar.
+        let mut achada = da_lista(self);
+        if achada.is_none() {
+            self.config.filiais.insert(cnpj.normalizado());
+            achada = da_lista(self);
+        }
+        if let Some(filial) = achada {
+            self.escolheu_empresa(ctx, filial);
+        }
+        self.salvar_config();
+    }
+
+    /// Tira da lista a filial escolhida e volta para a matriz. As notas dela continuam na pasta.
+    pub(crate) fn retirar_filial(&mut self, ctx: &Context) {
+        let Some(atual) = &self.empresa else {
+            return;
+        };
+        self.config.filiais.remove(&atual.cnpj.normalizado());
+        if let Some(outra) = self.da_mesma_empresa().into_iter().next() {
+            self.escolheu_empresa(ctx, outra);
+        }
+        self.salvar_config();
     }
 
     // ---- download
@@ -332,10 +389,7 @@ impl App {
     }
 
     fn pessoa(&self) -> Option<Pessoa> {
-        self.empresa.as_ref().map(|c| Pessoa {
-            documento: c.cnpj.clone(),
-            nome: c.empresa.clone(),
-        })
+        self.empresa.as_ref().map(Certificado::pessoa)
     }
 
     pub(crate) fn baixar(&mut self, ctx: &Context) {

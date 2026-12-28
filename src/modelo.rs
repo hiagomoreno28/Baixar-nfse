@@ -91,6 +91,34 @@ impl Documento {
         })
     }
 
+    /// CNPJ de outro estabelecimento desta empresa, pelo número (`2`) ou pelo CNPJ inteiro.
+    /// O erro é uma frase para a tela.
+    pub fn filial(&self, digitado: &str) -> Result<Documento, &'static str> {
+        let (este, digitado) = (self.normalizado(), Documento(digitado.into()).normalizado());
+        if este.len() != 14 {
+            return Err("Esta empresa não tem CNPJ.");
+        }
+        let sem_digitos = match digitado.len() {
+            14 => digitado[..12].to_string(),
+            1..=4 => format!("{}{digitado:0>4}", &este[..8]),
+            _ => return Err("Digite o número da filial, como 0002, ou o CNPJ dela inteiro."),
+        };
+        if sem_digitos[..8] != este[..8] {
+            return Err("Esse CNPJ é de outra empresa. Os 8 primeiros números têm de ser iguais.");
+        }
+        if sem_digitos[8..] == *"0000" {
+            return Err("O número da filial começa em 0001.");
+        }
+        let completo = com_digitos(&sem_digitos);
+        if digitado.len() == 14 && digitado != completo {
+            return Err("Esse CNPJ não confere. Veja se algum número foi trocado.");
+        }
+        if completo == este {
+            return Err("Esse é o CNPJ que já está escolhido.");
+        }
+        Ok(Documento(completo))
+    }
+
     /// `99.999.001/0001-00`.
     pub fn formatado(&self) -> String {
         let puro = self.normalizado();
@@ -99,6 +127,26 @@ impl Documento {
             _ => mascara(&puro, "##.###.###/####-##"),
         }
     }
+}
+
+/// Completa os 12 primeiros caracteres do CNPJ com os dois dígitos verificadores. Letra vale
+/// o código dela menos 48, como no CNPJ alfanumérico.
+fn com_digitos(inicio: &str) -> String {
+    let mut cnpj = inicio.to_string();
+    for _ in 0..2 {
+        let soma: u32 = cnpj
+            .bytes()
+            .rev()
+            .zip((2..=9).cycle())
+            .map(|(letra, peso)| u32::from(letra - b'0') * peso)
+            .sum();
+        let digito = match soma % 11 {
+            0 | 1 => 0,
+            resto => 11 - resto,
+        };
+        cnpj.push_str(&digito.to_string());
+    }
+    cnpj
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -311,6 +359,30 @@ mod testes {
         assert_eq!(ler("-1.10"), Some(-110));
         assert_eq!(ler(""), None);
         assert_eq!(ler("1.450,00"), None);
+    }
+
+    #[test]
+    fn acha_o_cnpj_da_filial() {
+        let matriz = Documento("99999001000159".into());
+        let filial = |digitado| matriz.filial(digitado).map(|d| d.0);
+        let segunda = Ok("99999001000230".to_string());
+        for digitado in ["2", "0002", " 02 ", "99.999.001/0002-30"] {
+            assert_eq!(filial(digitado), segunda, "{digitado}");
+        }
+        for digitado in [
+            "",
+            "0",
+            "12345",
+            "1",
+            "99.999.001/0002-31",
+            "99.999.002/0002-30",
+            "99.999.001/0001-59",
+            "é",
+        ] {
+            assert!(filial(digitado).is_err(), "{digitado}");
+        }
+        // Exemplo da Receita Federal para o CNPJ com letras.
+        assert_eq!(com_digitos("12ABC34501DE"), "12ABC34501DE35");
     }
 
     #[test]

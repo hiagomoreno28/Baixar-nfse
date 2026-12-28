@@ -3,6 +3,7 @@
 use chrono::{Local, NaiveDateTime};
 use eframe::egui::{Align2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, vec2};
 
+use super::filiais::Filiais;
 use super::pecas::{
     ALTURA_DO_BOTAO, Botao, Celula, Icone, a_direita, botao_de_icone, cabecalho, cartao,
     cartao_da_empresa, coluna, divisor, duas_pontas, icone_solto, linha_cortada, rotulo, segmentos,
@@ -39,7 +40,7 @@ pub fn detalhe_do(certificado: &Certificado) -> String {
 fn empresa(app: &mut App, ui: &mut Ui) {
     let (nome, detalhe, botao) = match &app.empresa {
         Some(certificado) => (
-            certificado.empresa.clone(),
+            certificado.pessoa().nome_com_filial(),
             detalhe_do(certificado),
             "Trocar empresa",
         ),
@@ -50,13 +51,17 @@ fn empresa(app: &mut App, ui: &mut Ui) {
         ),
     };
     let principal = app.empresa.is_none();
-    let clicou = cartao_da_empresa(ui, &nome, &detalhe, |ui| {
+    let (trocar, filiais) = cartao_da_empresa(ui, &nome, &detalhe, |ui| {
         let botao = Botao::novo(botao);
         // Sem empresa, este é o próximo passo.
-        if principal { botao.principal() } else { botao }.mostrar(ui)
+        let trocar = if principal { botao.principal() } else { botao }.mostrar(ui);
+        (trocar, !principal && Botao::novo("Filiais").mostrar(ui))
     });
-    if clicou {
+    if trocar {
         app.trocar_empresa(ui.ctx());
+    }
+    if filiais {
+        app.filiais = Some(Filiais::default());
     }
 }
 

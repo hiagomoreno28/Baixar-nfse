@@ -1,5 +1,6 @@
 //! Preferências da pessoa, salvas no perfil do Windows dela.
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,8 @@ pub struct Config {
     /// `None` na primeira vez: abre a tela de configuração inicial.
     pub pasta_principal: Option<PathBuf>,
     pub aparencia: Aparencia,
+    /// CNPJs de filiais que a pessoa cadastrou. Usam o certificado da mesma empresa.
+    pub filiais: BTreeSet<String>,
     /// O mais recente primeiro.
     pub ultimos: Vec<UltimoDownload>,
 }

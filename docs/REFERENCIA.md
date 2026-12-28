@@ -9,7 +9,7 @@ Regras tiradas da automação em Python que já baixa e confere as notas. Os nom
 | Produção | `https://adn.nfse.gov.br` |
 | Produção restrita (testes) | `https://adn.producaorestrita.nfse.gov.br` |
 
-`GET {endereço}/contribuintes/DFe/{NSU}?lote=true&cnpjConsulta={CNPJ}`, com `Accept: application/json` e o certificado na conexão.
+`GET {endereço}/contribuintes/DFe/{NSU}?lote=true&cnpjConsulta={CNPJ}`, com `Accept: application/json` e o certificado na conexão. `cnpjConsulta` é o CNPJ inteiro: na consulta da matriz, as notas das filiais não vêm.
 
 - A primeira consulta usa NSU 1. As seguintes usam o último NSU gravado mais 1.
 - A automação espera 1,5 segundo entre chamadas.
