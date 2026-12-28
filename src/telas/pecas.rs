@@ -565,7 +565,9 @@ pub fn tabela(
     let c = cores(ui);
     let largura = ui.available_width();
     let altura = 40.0 + ALTURA_DA_LINHA * quantas as f32;
-    let (tudo, _) = ui.allocate_exact_size(vec2(largura, altura), Sense::hover());
+    let (tudo, resposta) = ui.allocate_exact_size(vec2(largura, altura), Sense::hover());
+    // Próprio de cada tabela, para as linhas de duas na mesma tela não se confundirem.
+    let id = resposta.id;
     ui.painter().rect(
         tudo,
         RAIO,
@@ -621,7 +623,7 @@ pub fn tabela(
         } else {
             Sense::hover()
         };
-        let resposta = ui.interact(linha, ui.scope_id().with(("linha", i)), sentido);
+        let resposta = ui.interact(linha, id.with(("linha", i)), sentido);
         if clicaveis {
             descrever(&resposta, Role::Button, true, None, &nome);
             if resposta.hovered() {

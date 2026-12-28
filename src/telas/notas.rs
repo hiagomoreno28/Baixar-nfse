@@ -85,7 +85,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     };
     let detalhe = format!(
         "{}, {}",
-        vista.empresa.nome,
+        vista.empresa.nome_com_filial(),
         vista.competencia.por_extenso()
     );
     let tem = !app.notas.is_empty();

@@ -1,6 +1,8 @@
 //! Abre o programa com empresas fictícias, sem certificado nem Portal:
 //! `cargo run --example demonstracao`.
 //!
+//! Com `FILIAL=1`, a consulta traz também notas de uma filial.
+//!
 //! Com `TELAS=pasta`, percorre as telas, grava uma imagem de cada e fecha.
 
 #[path = "../tests/ficticio/mod.rs"]
@@ -182,6 +184,7 @@ fn main() -> eframe::Result {
     let mut servicos = Ficticio::em(&base);
     servicos.demora = Duration::from_millis(900);
     servicos.quantas = 38;
+    servicos.da_filial = std::env::var_os("FILIAL").map_or(0, |_| 9);
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1200.0, 840.0])

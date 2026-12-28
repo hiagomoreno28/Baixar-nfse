@@ -16,6 +16,7 @@ const NOTA: &str = include_str!("../exemplos/nota.xml");
 const CANCELAMENTO: &str = include_str!("../exemplos/cancelamento.xml");
 const CHAVE: &str = "99999991299999006000100000000000051226110000005120";
 const PADARIA: &str = "99999001000100";
+const FILIAL: &str = "99999001000281";
 
 /// Senha que abre o .pfx de mentira.
 pub const SENHA: &str = "teste";
@@ -25,6 +26,8 @@ pub struct Ficticio {
     /// Demora de cada consulta, para dar tempo de ver a tela Baixando.
     pub demora: Duration,
     pub quantas: u32,
+    /// Notas tomadas pela filial, que vêm na consulta da matriz.
+    pub da_filial: u32,
     pub abertos: Mutex<Vec<PathBuf>>,
 }
 
@@ -34,6 +37,7 @@ impl Ficticio {
             base: base.into(),
             demora: Duration::ZERO,
             quantas: 12,
+            da_filial: 0,
             abertos: Mutex::default(),
         }
     }
@@ -87,7 +91,7 @@ impl Servicos for Ficticio {
 
     fn portal(&self, _: Certificado) -> Box<dyn Portal> {
         Box::new(PortalFicticio {
-            documentos: documentos(self.quantas),
+            documentos: documentos(self.quantas, self.da_filial),
             demora: self.demora,
         })
     }
@@ -145,7 +149,7 @@ const OUTRAS: [(&str, &str, &str); 6] = [
 ];
 
 /// A cada três notas, uma é prestada pela Padaria. A quarta foi cancelada.
-fn documentos(quantas: u32) -> Vec<DocumentoBaixado> {
+fn documentos(quantas: u32, da_filial: u32) -> Vec<DocumentoBaixado> {
     let mes = competencia();
     let mut lista: Vec<DocumentoBaixado> = (0..quantas)
         .map(|i| {
@@ -180,6 +184,15 @@ fn documentos(quantas: u32) -> Vec<DocumentoBaixado> {
         TipoDocumento::Evento("CANCELAMENTO".into()),
         CANCELAMENTO.replace(CHAVE, &chave(3)),
     ));
+    for i in quantas..quantas + da_filial {
+        let xml = NOTA
+            .replace(CHAVE, &chave(i))
+            .replace("<nNFSe>512<", &format!("<nNFSe>{}<", 512 + i))
+            .replace("2026-11-30", &format!("{mes}-15"))
+            .replace("2026-12-02T", &format!("{mes}-15T"))
+            .replace(PADARIA, FILIAL);
+        lista.push(documento(u64::from(i) + 2, i, TipoDocumento::Nota, xml));
+    }
     lista
 }
 

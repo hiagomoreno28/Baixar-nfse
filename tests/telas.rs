@@ -177,6 +177,21 @@ fn segunda_consulta_na_mesma_hora_avisa_o_intervalo() {
 }
 
 #[test]
+fn filial_tem_a_sua_pasta_e_a_sua_lista() {
+    let mut p = Pessoa::com_empresa(|s| {
+        s.quantas = 3;
+        s.da_filial = 2;
+    });
+    p.clicar("Baixar XML e PDF");
+    p.ver("Download concluído");
+    let filial = "Padaria Modelo Ltda - 99999001000281";
+    assert_eq!(contar(&p.servicos.principal().join(filial), "pdf"), 2);
+    p.clicar("Filial 0002, 99.999.001/0002-81, 2, 0, 2");
+    p.ver("Padaria Modelo Ltda, filial 0002, ");
+    p.ver("0 de 2 conferidas");
+}
+
+#[test]
 fn parar_volta_e_continua_depois() {
     let mut p = Pessoa::com_empresa(|s| s.demora = Duration::from_millis(300));
     p.clicar("Baixar XML e PDF");

@@ -111,6 +111,26 @@ pub fn tipo_para(nota: &Nota, empresa: &Documento) -> Option<Tipo> {
     }
 }
 
+/// Quem aparece na nota e é outro estabelecimento da empresa: a filial, para quem consulta
+/// pela matriz.
+pub fn outros_estabelecimentos(nota: &Nota, empresa: &Documento) -> Vec<Pessoa> {
+    let mut achados: Vec<Pessoa> = Vec::new();
+    let pessoas = [
+        Some(&nota.prestador),
+        nota.tomador.as_ref(),
+        nota.intermediario.as_ref(),
+    ];
+    for pessoa in pessoas.into_iter().flatten() {
+        let repetida = achados
+            .iter()
+            .any(|p| p.documento.normalizado() == pessoa.documento.normalizado());
+        if !repetida && pessoa.documento.e_outro_estabelecimento_de(empresa) {
+            achados.push(pessoa.clone());
+        }
+    }
+    achados
+}
+
 /// O padrão é UTF-8. Se não for, trata como Latin-1, em que cada byte é um caractere.
 pub(crate) fn decodificar(xml: &[u8]) -> Cow<'_, str> {
     let xml = xml.strip_prefix(b"\xef\xbb\xbf").unwrap_or(xml);

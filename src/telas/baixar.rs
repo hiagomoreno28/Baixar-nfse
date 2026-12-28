@@ -10,6 +10,7 @@ use super::pecas::{
 };
 use crate::app::{App, Vista};
 use crate::certificado::Certificado;
+use crate::config::UltimoDownload;
 use crate::modelo::{Arquivos, Competencia, Documento, FiltroNotas, Pessoa};
 use crate::tema::{cores, media, normal};
 
@@ -193,7 +194,7 @@ fn ultimos(app: &mut App, ui: &mut Ui) {
             n => (Icone::Alerta, c.erro, format!("{n} avisos")),
         };
         vec![
-            Celula::Nome(ultimo.empresa.clone()),
+            Celula::Nome(da_linha(ultimo).nome_com_filial()),
             Celula::Mono(ultimo.competencia.com_barra()),
             Celula::Mono(ultimo.notas.to_string()),
             Celula::Texto(quando(ultimo.quando, agora)),
@@ -202,13 +203,17 @@ fn ultimos(app: &mut App, ui: &mut Ui) {
     });
     if let Some(ultimo) = clicada.and_then(|i| lista.get(i)) {
         let vista = Vista {
-            empresa: Pessoa {
-                documento: Documento(ultimo.cnpj.clone()),
-                nome: ultimo.empresa.clone(),
-            },
+            empresa: da_linha(ultimo),
             competencia: ultimo.competencia,
         };
         app.ver_notas(ui.ctx(), vista);
+    }
+}
+
+fn da_linha(ultimo: &UltimoDownload) -> Pessoa {
+    Pessoa {
+        documento: Documento(ultimo.cnpj.clone()),
+        nome: ultimo.empresa.clone(),
     }
 }
 

@@ -4,13 +4,14 @@ use eframe::egui::Ui;
 
 use super::pecas::{
     Botao, Celula, Icone, a_direita, cabecalho, coluna, faixa, nota_de_rodape, numeros, tabela,
+    texto,
 };
 use crate::acervo::outra_parte;
-use crate::app::App;
-use crate::baixador::Fim;
+use crate::app::{App, Vista};
+use crate::baixador::{DaFilial, Fim};
 use crate::modelo::{Arquivos, Nota, Situacao, Tipo};
 use crate::telas::Tela;
-use crate::tema::cores;
+use crate::tema::{cores, media, normal};
 use crate::xml;
 
 pub fn mostrar(app: &mut App, ui: &mut Ui) {
@@ -21,6 +22,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         notas,
         chaves_sem_pdf,
         outros_meses,
+        filiais,
         nao_organizados,
     } = &concluido.fim
     else {
@@ -34,7 +36,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         "Download concluído",
         &format!(
             "{}, {}",
-            pedido.empresa.nome,
+            pedido.empresa.nome_com_filial(),
             pedido.competencia.por_extenso()
         ),
         |ui| {
@@ -89,8 +91,13 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     ui.add_space(20.0);
 
     let mut tentar = false;
-    if !chaves_sem_pdf.is_empty() {
-        let (titulo, detalhe) = match chaves_sem_pdf.len() {
+    let sem_pdf = chaves_sem_pdf.len()
+        + filiais
+            .iter()
+            .map(|f| f.chaves_sem_pdf.len())
+            .sum::<usize>();
+    if sem_pdf > 0 {
+        let (titulo, detalhe) = match sem_pdf {
             1 => (
                 "1 PDF não foi gerado".to_string(),
                 "O XML dessa nota está salvo. Só o PDF precisa ser refeito.",
@@ -135,6 +142,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         ui.add_space(20.0);
     }
 
+    let filial = outros_estabelecimentos(ui, filiais);
     if linhas.is_empty() {
         let vazio = format!(
             "Nenhuma nota de {mes} no Portal até agora. A prefeitura pode ainda não ter enviado."
@@ -172,7 +180,13 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         });
     }
 
-    if tentar {
+    let vista = filial.map(|f| Vista {
+        empresa: f.empresa.clone(),
+        competencia: pedido.competencia,
+    });
+    if let Some(vista) = vista {
+        app.ver_notas(ui.ctx(), vista);
+    } else if tentar {
         app.tentar_de_novo(ui.ctx());
     } else if conferir {
         app.ir_para(ui.ctx(), Tela::Notas);
@@ -183,6 +197,41 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         let pedido = pedido.clone();
         app.abrir_pasta(ui.ctx(), &pedido);
     }
+}
+
+/// Tabela das filiais que vieram na mesma consulta. Devolve a que foi clicada.
+fn outros_estabelecimentos<'a>(ui: &mut Ui, filiais: &'a [DaFilial]) -> Option<&'a DaFilial> {
+    if filiais.is_empty() {
+        return None;
+    }
+    let c = cores(ui);
+    texto(ui, "Outros estabelecimentos", media(15.0), c.texto);
+    let detalhe = "Vieram na mesma consulta. Cada um tem a sua pasta. Clique para ver as notas.";
+    texto(ui, detalhe, normal(13.0), c.texto_secundario);
+    ui.add_space(6.0);
+    let colunas = [
+        coluna("Estabelecimento", 0.3),
+        coluna("CNPJ", 0.31),
+        a_direita("Notas", 0.13),
+        a_direita("Prestadas", 0.13),
+        a_direita("Tomadas", 0.13),
+    ];
+    let clicada = tabela(ui, &colunas, filiais.len(), true, |i| {
+        let DaFilial { empresa, notas, .. } = &filiais[i];
+        let quantas = |tipo| {
+            let do_tipo = |n: &&Nota| xml::tipo_para(n, &empresa.documento) == Some(tipo);
+            notas.iter().filter(do_tipo).count().to_string()
+        };
+        vec![
+            Celula::Nome(empresa.documento.estabelecimento().unwrap_or_default()),
+            Celula::Mono(empresa.documento.formatado()),
+            Celula::Mono(notas.len().to_string()),
+            Celula::Mono(quantas(Tipo::Prestada)),
+            Celula::Mono(quantas(Tipo::Tomada)),
+        ]
+    });
+    ui.add_space(20.0);
+    clicada.map(|i| &filiais[i])
 }
 
 pub fn nome_do_tipo(tipo: Tipo) -> &'static str {

@@ -426,19 +426,27 @@ impl App {
                 let etapa = if let Fim::Concluido {
                     notas,
                     chaves_sem_pdf,
+                    filiais,
                     nao_organizados,
                     ..
                 } = &fim
                 {
-                    let empresa = &download.pedido.empresa;
-                    self.config.anotar(UltimoDownload {
-                        empresa: empresa.nome.clone(),
-                        cnpj: empresa.documento.normalizado(),
-                        competencia: download.pedido.competencia,
-                        notas: notas.len(),
-                        avisos: chaves_sem_pdf.len() + nao_organizados,
-                        quando: Local::now().naive_local(),
-                    });
+                    let mut anotar = |empresa: &Pessoa, notas: usize, avisos: usize| {
+                        self.config.anotar(UltimoDownload {
+                            empresa: empresa.nome.clone(),
+                            cnpj: empresa.documento.normalizado(),
+                            competencia: download.pedido.competencia,
+                            notas,
+                            avisos,
+                            quando: Local::now().naive_local(),
+                        });
+                    };
+                    // A última anotada é a primeira da lista: a empresa consultada.
+                    for f in filiais.iter().rev() {
+                        anotar(&f.empresa, f.notas.len(), f.chaves_sem_pdf.len());
+                    }
+                    let avisos = chaves_sem_pdf.len() + nao_organizados;
+                    anotar(&download.pedido.empresa, notas.len(), avisos);
                     self.salvar_config();
                     Tela::Resultado
                 } else {
