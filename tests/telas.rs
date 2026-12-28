@@ -193,8 +193,8 @@ fn filial_tem_a_sua_pasta_e_a_sua_lista() {
 
 #[test]
 fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
-    let mut p = Pessoa::com_empresa(|_| {});
-    p.clicar("Filiais");
+    let mut p = Pessoa::com_empresa(|s| s.tem_filial = true);
+    p.clicar("Matriz e filiais");
     p.ver("Matriz, 99.999.001/0001-00");
     p.janela.step();
     p.janela
@@ -207,7 +207,7 @@ fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
     p.janela.step();
     p.janela.event(egui::Event::Text("2".into()));
     p.clicar("Incluir");
-    p.ver("Todos juntos, 2 CNPJs, Escolhido");
+    p.ver("Matriz e filiais, 2 CNPJs, Escolhido");
     p.clicar("Pronto");
     p.ver("Matriz e 1 filial, certificado válido até");
     p.clicar("Baixar XML e PDF");
@@ -227,7 +227,7 @@ fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
         .get_by_label_contains("filial 0002, 99.999.001/0002-30, ")
         .click();
     p.ver("99.999.001/0002-30, certificado válido até");
-    p.clicar("Filiais");
+    p.clicar("Matriz e filiais");
     p.clicar("Retirar filial 0002");
     p.clicar("Pronto");
     p.ver("99.999.001/0001-00, certificado válido até");
@@ -235,6 +235,30 @@ fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
     p.ver("Padaria Modelo Ltda, 99.999.001/0001-00, ");
     let filial = p.janela.query_by_label_contains("99.999.001/0002-30");
     assert!(filial.is_none());
+}
+
+#[test]
+fn filial_aparece_sem_ninguem_informar() {
+    let mut p = Pessoa::com_empresa(|s| s.tem_filial = true);
+    p.ver("Procura também as filiais no Portal.");
+    p.clicar("Matriz e filiais");
+    p.ver("Matriz e filiais, Procura no Portal, Escolhido");
+    p.clicar("Pronto");
+    p.clicar("Baixar XML e PDF");
+    p.ver("Download concluído");
+    p.ver("Matriz, 99.999.001/0001-00, 12, 4, 8");
+    p.ver("Filial 0002, 99.999.001/0002-30, 5, 0, 5");
+
+    // Da segunda vez já conhece a filial e não procura.
+    p.clicar("Baixar outra empresa");
+    p.escolher_a_padaria();
+    p.ver("Matriz e 1 filial, certificado válido até");
+    p.ver("Cada CNPJ vai para a sua pasta, dentro da pasta principal.");
+    // Só a matriz.
+    p.clicar("Matriz e filiais");
+    p.clicar("Matriz, 99.999.001/0001-00, ");
+    p.clicar("Pronto");
+    p.ver("99.999.001/0001-00, certificado válido até");
 }
 
 #[test]

@@ -10,6 +10,9 @@
 //!
 //! Quem quer matriz e filiais juntas manda as filiais em `baixar`. Cada uma é consultada
 //! pelo CNPJ dela, uma depois da outra, e a que falhar não impede as outras.
+//!
+//! O Portal não informa quais filiais existem. Com `procurar_filiais`, o programa pergunta por
+//! um número depois do outro e baixa as que tiverem nota.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -31,6 +34,8 @@ use crate::portal::{DocumentoBaixado, Portal, TipoDocumento};
 use crate::xml;
 
 const TENTATIVAS: u32 = 6;
+/// Quantos números seguidos sem nota encerram a procura de filiais.
+const SEM_FILIAL: u32 = 15;
 /// Pedido de espera maior que este encerra o download, em vez de deixar a pessoa olhando.
 const MAIOR_ESPERA: Duration = Duration::from_secs(15 * 60);
 
@@ -41,6 +46,7 @@ pub struct Pedido {
     pub competencia: Competencia,
     pub notas: FiltroNotas,
     pub arquivos: Arquivos,
+    pub procurar_filiais: bool,
 }
 
 /// Outro estabelecimento a consultar no mesmo download.
@@ -53,6 +59,10 @@ pub struct Outro {
 pub enum Andamento {
     /// Só quando há mais de um estabelecimento.
     Consultando(Pessoa),
+    ProcurandoFilial(Documento),
+    FilialAchada(Documento),
+    /// Passou por todos os números, tendo achado ou não.
+    ProcuraConcluida,
     Conectado,
     /// O Portal não respondeu ou pediu pausa. O download continua depois da espera.
     Aguardando {
@@ -89,6 +99,8 @@ pub enum Fim {
         filiais: Vec<DaFilial>,
         /// Estabelecimentos pedidos que não puderam ser consultados, com o motivo.
         falhas: Vec<(Pessoa, String)>,
+        /// Por que a procura de filiais não terminou.
+        falha_da_procura: Option<String>,
         /// Documentos que ficaram só na pasta de controle, porque o programa não os entendeu
         /// ou porque a empresa não aparece neles.
         nao_organizados: usize,
@@ -112,7 +124,6 @@ type GerarPdf<'a> = &'a dyn Fn(&[u8], Situacao) -> Resultado<Vec<u8>>;
 /// O que os testes trocam para não esperar nem depender do PDF.
 struct Meios<'a> {
     gerar_pdf: GerarPdf<'a>,
-    entre_consultas: Duration,
     /// Multiplicada pelo número da tentativa.
     espera: Duration,
 }
@@ -127,7 +138,6 @@ pub fn baixar(
 ) -> Resultado<Fim> {
     let meios = Meios {
         gerar_pdf: &danfse::gerar,
-        entre_consultas: Duration::from_millis(1500),
         espera: Duration::from_secs(10),
     };
     baixar_com(&meios, portal, pedido, outros, andamento, parar)
@@ -162,6 +172,13 @@ struct Download<'a> {
     nao_organizados: usize,
 }
 
+/// Filiais com nota no Portal que ainda não eram conhecidas.
+#[derive(Default)]
+struct Procura {
+    achadas: Vec<Documento>,
+    falha: Option<String>,
+}
+
 /// Notas novas, somando os estabelecimentos.
 #[derive(Default)]
 struct Baixadas {
@@ -192,6 +209,7 @@ fn organizar(
     consultada: Download<'_>,
     filiais: Vec<Download<'_>>,
     falhas: Vec<(Pessoa, String)>,
+    falha_da_procura: Option<String>,
 ) -> Resultado<Fim> {
     let mut todos = vec![consultada];
     todos.extend(filiais);
@@ -237,6 +255,7 @@ fn organizar(
     }
 
     let nada_novo = falhas.is_empty()
+        && falha_da_procura.is_none()
         && !todos.iter().any(|d| d.recebeu)
         && !preparos
             .iter()
@@ -279,6 +298,7 @@ fn organizar(
             .map(|(f, _)| f)
             .collect(),
         falhas,
+        falha_da_procura,
         nao_organizados,
     })
 }
@@ -310,19 +330,36 @@ impl<'a> Download<'a> {
 
     fn executar(mut self, outros: &'a [Outro]) -> Resultado<Fim> {
         let mut baixadas = Baixadas::default();
-        if !outros.is_empty() {
+        let mut lista: Vec<(Pessoa, &'a dyn Portal)> = outros
+            .iter()
+            .map(|o| (o.empresa.clone(), &*o.portal))
+            .collect();
+        if !lista.is_empty() || self.pedido.procurar_filiais {
             self.avisar(Andamento::Consultando(self.pedido.empresa.clone()));
         }
         if !self.consultar_se_puder(&mut baixadas)? {
             return Ok(Fim::Parado);
         }
 
+        let mut falha_da_procura = None;
+        if self.pedido.procurar_filiais {
+            let Some(procura) = self.procurar_filiais(&lista) else {
+                return Ok(Fim::Parado);
+            };
+            let nome = &self.pedido.empresa.nome;
+            lista.extend(procura.achadas.into_iter().map(|documento| {
+                let nome = nome.clone();
+                (Pessoa { documento, nome }, self.portal)
+            }));
+            falha_da_procura = procura.falha;
+        }
+
         let mut abertas = BTreeMap::new();
         let mut falhas = Vec::new();
-        for Outro { empresa, portal } in outros {
+        for (empresa, portal) in lista {
             self.avisar(Andamento::Consultando(empresa.clone()));
             let mut filial = self.filial(empresa.clone())?;
-            filial.portal = &**portal;
+            filial.portal = portal;
             filial.escolhido = true;
             match filial.consultar_se_puder(&mut baixadas) {
                 Ok(true) => {}
@@ -334,7 +371,61 @@ impl<'a> Download<'a> {
         }
 
         let filiais = self.separar_filiais(abertas)?;
-        organizar(self, filiais, falhas)
+        organizar(self, filiais, falhas, falha_da_procura)
+    }
+
+    /// Pergunta ao Portal pelos números de filial, a partir do 0001. `None` se a pessoa mandou
+    /// parar.
+    fn procurar_filiais(&self, conhecidas: &[(Pessoa, &dyn Portal)]) -> Option<Procura> {
+        let mut procura = Procura::default();
+        let (mut sem_nota, mut respondeu) = (0, false);
+        let mut recusa = None;
+        for ordem in 1..=9999 {
+            if sem_nota == SEM_FILIAL {
+                break;
+            }
+            // Erro aqui é o número da própria empresa consultada.
+            let Ok(cnpj) = self.pedido.empresa.documento.filial(&ordem.to_string()) else {
+                continue;
+            };
+            if conhecidas.iter().any(|(e, _)| e.documento == cnpj) {
+                sem_nota = 0;
+                continue;
+            }
+            self.avisar(Andamento::ProcurandoFilial(cnpj.clone()));
+            match self.consultar(&cnpj, 1) {
+                Ok(None) => return None,
+                Ok(Some(lote)) if lote.is_empty() => {
+                    respondeu = true;
+                    sem_nota += 1;
+                }
+                Ok(Some(_)) => {
+                    respondeu = true;
+                    sem_nota = 0;
+                    self.avisar(Andamento::FilialAchada(cnpj.clone()));
+                    procura.achadas.push(cnpj);
+                }
+                // Pode ser só este número, que não existe.
+                Err(
+                    erro @ (Erro::Portal { .. } | Erro::SemProcuracao | Erro::CertificadoInvalido),
+                ) => {
+                    sem_nota += 1;
+                    recusa.get_or_insert(erro.to_string());
+                }
+                Err(erro) => {
+                    procura.falha = Some(erro.to_string());
+                    return Some(procura);
+                }
+            }
+            if !self.esperar(self.portal.intervalo()) {
+                return None;
+            }
+        }
+        match recusa {
+            Some(motivo) if !respondeu => procura.falha = Some(motivo),
+            _ => self.avisar(Andamento::ProcuraConcluida),
+        }
+        Some(procura)
     }
 
     /// Dentro da 1 hora não consulta, mas ainda organiza o que já está guardado. Devolve falso
@@ -429,7 +520,7 @@ impl<'a> Download<'a> {
         let mut conectado = false;
         loop {
             let ultimo = self.controle.ultimo_nsu;
-            let Some(lote) = self.consultar(ultimo + 1)? else {
+            let Some(lote) = self.consultar(&self.pedido.empresa.documento, ultimo + 1)? else {
                 return Ok(false);
             };
             if !conectado {
@@ -464,19 +555,19 @@ impl<'a> Download<'a> {
                 total: baixadas.total,
                 da_competencia: baixadas.da_competencia,
             });
-            if !self.esperar(self.meios.entre_consultas) {
+            if !self.esperar(self.portal.intervalo()) {
                 return Ok(false);
             }
         }
     }
 
     /// Repete enquanto o Portal estiver fora do ar. `None` se a pessoa mandou parar.
-    fn consultar(&self, nsu: u64) -> Resultado<Option<Vec<DocumentoBaixado>>> {
+    fn consultar(&self, cnpj: &Documento, nsu: u64) -> Resultado<Option<Vec<DocumentoBaixado>>> {
         for tentativa in 1..=TENTATIVAS {
             if self.parou() {
                 return Ok(None);
             }
-            let erro = match self.portal.consultar(&self.pedido.empresa.documento, nsu) {
+            let erro = match self.portal.consultar(cnpj, nsu) {
                 Ok(lote) => return Ok(Some(lote)),
                 Err(erro) => erro,
             };

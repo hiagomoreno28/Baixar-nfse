@@ -24,6 +24,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         outros_meses,
         filiais,
         falhas,
+        falha_da_procura,
         nao_organizados,
     } = &concluido.fim
     else {
@@ -99,6 +100,12 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     ui.add_space(20.0);
 
     let mut tentar = false;
+    if let Some(motivo) = falha_da_procura {
+        let titulo = "A procura de filiais não terminou";
+        let detalhe = format!("{motivo} O próximo download procura de novo.");
+        faixa(ui, Icone::Alerta, c.erro, titulo, &detalhe, |_| {});
+        ui.add_space(20.0);
+    }
     for (empresa, motivo) in falhas {
         let qual = empresa.documento.estabelecimento().unwrap_or_default();
         let titulo = format!("{qual}: a consulta não foi feita");

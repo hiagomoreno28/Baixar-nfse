@@ -76,6 +76,12 @@ impl Documento {
             .collect()
     }
 
+    /// O que matriz e filiais têm em comum. `None` se não for CNPJ.
+    pub fn raiz(&self) -> Option<String> {
+        let puro = self.normalizado();
+        (puro.len() == 14).then(|| puro[..8].to_string())
+    }
+
     /// Outro CNPJ da mesma empresa: matriz e filiais têm os 8 primeiros caracteres iguais.
     pub fn e_outro_estabelecimento_de(&self, outro: &Documento) -> bool {
         let (este, outro) = (self.normalizado(), outro.normalizado());

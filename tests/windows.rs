@@ -56,6 +56,7 @@ fn importa_o_certificado_e_baixa_uma_nota() {
         competencia: Competencia { ano: 2026, mes: 11 },
         notas: FiltroNotas::Tomadas,
         arquivos: Arquivos::Xml,
+        procurar_filiais: false,
     };
     let (envia, _recebe) = mpsc::channel();
     let fim = baixador::baixar(&portal, &pedido, &[], &envia, &AtomicBool::new(false)).unwrap();

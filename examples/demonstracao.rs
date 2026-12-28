@@ -62,24 +62,17 @@ fn roteiro() -> Vec<Passo> {
         Clicar(pos2(500.0, 398.0)),
         Esperar(300),
         Foto("04-baixar-notas"),
-        Clicar(pos2(905.0, 217.0)),
+        Clicar(pos2(880.0, 217.0)),
         Esperar(300),
-        Digitar("2"),
-        Foto("11-filiais"),
-        Teclar(Key::Enter),
-        Esperar(300),
-        Foto("11-todas-juntas"),
-        Digitar("99.999.002/0002-20"),
-        Teclar(Key::Enter),
-        Esperar(300),
-        Foto("11-cnpj-errado"),
+        Foto("11-antes-de-procurar"),
         Teclar(Key::Escape),
         Esperar(300),
-        Foto("04-todas-juntas"),
         Clicar(pos2(1030.0, 527.0)),
         Esperar(300),
         Foto("06-conectando"),
-        Esperar(2400),
+        Esperar(2600),
+        Foto("06-procurando"),
+        Esperar(2600),
         Foto("06-baixando"),
         Esperar(14000),
         Foto("07-resultado"),
@@ -107,6 +100,11 @@ fn roteiro() -> Vec<Passo> {
         Clicar(pos2(500.0, 398.0)),
         Esperar(400),
         Foto("04-com-ultimos"),
+        Clicar(pos2(880.0, 217.0)),
+        Esperar(300),
+        Foto("11-filiais"),
+        Teclar(Key::Escape),
+        Esperar(300),
         Clicar(pos2(1030.0, 527.0)),
         Esperar(1500),
         Foto("08-nenhuma-nota-nova"),
@@ -210,6 +208,7 @@ fn main() -> eframe::Result {
     let mut servicos = Ficticio::em(&base);
     servicos.demora = Duration::from_millis(900);
     servicos.quantas = 38;
+    servicos.tem_filial = true;
     servicos.da_filial = std::env::var_os("FILIAL").map_or(0, |_| 9);
     let opcoes = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()

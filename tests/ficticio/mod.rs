@@ -28,6 +28,8 @@ pub struct Ficticio {
     pub quantas: u32,
     /// Notas tomadas pela filial, que vêm na consulta da matriz.
     pub da_filial: u32,
+    /// A filial 0002 tem notas próprias, que só vêm na consulta pelo CNPJ dela.
+    pub tem_filial: bool,
     pub abertos: Mutex<Vec<PathBuf>>,
 }
 
@@ -38,6 +40,7 @@ impl Ficticio {
             demora: Duration::ZERO,
             quantas: 12,
             da_filial: 0,
+            tem_filial: false,
             abertos: Mutex::default(),
         }
     }
@@ -92,7 +95,11 @@ impl Servicos for Ficticio {
     fn portal(&self, _: Certificado) -> Box<dyn Portal> {
         Box::new(PortalFicticio {
             documentos: documentos(self.quantas, self.da_filial),
-            da_filial: documentos(0, 5),
+            da_filial: if self.tem_filial {
+                documentos(0, 5)
+            } else {
+                vec![]
+            },
             demora: self.demora,
         })
     }
@@ -135,13 +142,21 @@ struct PortalFicticio {
 }
 
 impl Portal for PortalFicticio {
+    fn intervalo(&self) -> Duration {
+        Duration::ZERO
+    }
+
     fn consultar(&self, cnpj: &Documento, nsu: u64) -> Resultado<Vec<DocumentoBaixado>> {
-        std::thread::sleep(self.demora);
-        let documentos = if cnpj.0 == FILIAL {
-            &self.da_filial
-        } else {
-            &self.documentos
+        let documentos = match cnpj.0.as_str() {
+            PADARIA => &self.documentos,
+            FILIAL => &self.da_filial,
+            // Na procura de filiais são muitas seguidas.
+            _ => {
+                std::thread::sleep(self.demora / 6);
+                return Ok(vec![]);
+            }
         };
+        std::thread::sleep(self.demora);
         let novos = documentos.iter().filter(|d| d.nsu >= nsu);
         Ok(novos.take(50).cloned().collect())
     }

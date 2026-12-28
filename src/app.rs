@@ -93,8 +93,10 @@ pub(crate) struct Download {
     pub certificado: Certificado,
     /// Outros estabelecimentos pedidos no mesmo download.
     pub outros: Vec<Certificado>,
-    /// Qual está sendo consultado, quando há mais de um.
-    pub consultando: Option<Pessoa>,
+    /// O que está sendo consultado, quando há mais de um.
+    pub consultando: Option<String>,
+    achadas: Vec<Documento>,
+    procurou: bool,
     pub conectado: bool,
     /// Quando o Portal pediu para esperar.
     pub espera: Option<Duration>,
@@ -132,7 +134,24 @@ impl Download {
         while let Ok(novidade) = self.andamento.try_recv() {
             self.espera = None;
             match novidade {
-                Andamento::Consultando(empresa) => self.consultando = Some(empresa),
+                Andamento::Consultando(empresa) => {
+                    let qual = empresa.documento.estabelecimento().unwrap_or_default();
+                    self.consultando = Some(format!("Consultando: {}", qual.to_lowercase()));
+                }
+                Andamento::ProcurandoFilial(cnpj) => {
+                    let qual = cnpj.estabelecimento().unwrap_or_default();
+                    let achadas = match self.achadas.len() {
+                        0 => String::new(),
+                        1 => ", 1 achada".into(),
+                        n => format!(", {n} achadas"),
+                    };
+                    self.consultando = Some(format!(
+                        "Procurando filiais no Portal: {}{achadas}",
+                        qual.to_lowercase()
+                    ));
+                }
+                Andamento::FilialAchada(cnpj) => self.achadas.push(cnpj),
+                Andamento::ProcuraConcluida => self.procurou = true,
                 Andamento::Conectado => self.conectado = true,
                 Andamento::Aguardando { espera } => self.espera = Some(espera),
                 Andamento::NotasBaixadas {
@@ -319,8 +338,7 @@ impl App {
         self.empresa = Some(certificado);
         // Escolher a empresa pela matriz já inclui as filiais.
         let todas = self.da_mesma_empresa();
-        self.juntas = todas.len() > 1
-            && self.empresa.as_ref().map(|c| &c.cnpj) == todas.first().map(|c| &c.cnpj);
+        self.juntas = self.empresa.as_ref().map(|c| &c.cnpj) == todas.first().map(|c| &c.cnpj);
         self.nova_escolha();
         self.mudou_a_escolha(ctx);
     }
@@ -358,6 +376,14 @@ impl App {
         let mut lista = self.da_mesma_empresa();
         lista.retain(|c| c.cnpj != atual.cnpj);
         lista
+    }
+
+    /// O próximo download também procura filiais que o programa ainda não conhece.
+    pub(crate) fn vai_procurar_filiais(&self) -> bool {
+        let hoje = Local::now().date_naive();
+        self.juntas
+            && (self.empresa.as_ref())
+                .is_some_and(|c| self.config.falta_procurar_filiais(&c.cnpj, hoje))
     }
 
     /// Todos os estabelecimentos no mesmo download.
@@ -436,6 +462,7 @@ impl App {
             competencia: self.competencia,
             notas: self.filtro,
             arquivos: self.arquivos,
+            procurar_filiais: self.vai_procurar_filiais(),
         };
         self.iniciar(ctx, pedido, certificado, self.outros());
     }
@@ -490,6 +517,8 @@ impl App {
             certificado,
             outros,
             consultando: None,
+            achadas: Vec::new(),
+            procurou: false,
             conectado: false,
             espera: None,
             baixadas: None,
@@ -512,9 +541,10 @@ impl App {
     }
 
     fn terminou_o_download(&mut self, fim: Resultado<Fim>) {
-        let Some(download) = self.download.take() else {
+        let Some(mut download) = self.download.take() else {
             return;
         };
+        self.guardar_procura(&mut download);
         self.etapa = match fim {
             Ok(Fim::Parado) => {
                 self.aviso = Some(Aviso {
@@ -534,6 +564,7 @@ impl App {
                     chaves_sem_pdf,
                     filiais,
                     falhas,
+                    falha_da_procura,
                     nao_organizados,
                     ..
                 } = &fim
@@ -552,7 +583,10 @@ impl App {
                     for f in filiais.iter().rev() {
                         anotar(&f.empresa, f.notas.len(), f.chaves_sem_pdf.len());
                     }
-                    let avisos = chaves_sem_pdf.len() + falhas.len() + nao_organizados;
+                    let avisos = chaves_sem_pdf.len()
+                        + falhas.len()
+                        + usize::from(falha_da_procura.is_some())
+                        + nao_organizados;
                     anotar(&download.pedido.empresa, notas.len(), avisos);
                     self.salvar_config();
                     Tela::Resultado
@@ -572,6 +606,24 @@ impl App {
         if self.tela == Tela::Baixando {
             self.tela = self.etapa;
         }
+    }
+
+    /// Mesmo se o download parou no meio, as filiais achadas ficam para o próximo.
+    fn guardar_procura(&mut self, download: &mut Download) {
+        if download.achadas.is_empty() && !download.procurou {
+            return;
+        }
+        for cnpj in std::mem::take(&mut download.achadas) {
+            self.config.filiais.insert(cnpj.normalizado());
+            download.outros.push(download.certificado.da_filial(cnpj));
+        }
+        if download.procurou {
+            let cnpj = &download.certificado.cnpj;
+            self.config
+                .procurou_filiais(cnpj, Local::now().date_naive());
+            download.pedido.procurar_filiais = false;
+        }
+        self.salvar_config();
     }
 
     // ---- notas baixadas
