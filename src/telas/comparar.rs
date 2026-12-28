@@ -20,7 +20,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     let c = cores(ui);
     let detalhe = format!(
         "{}, notas tomadas de {}",
-        vista.empresa.nome,
+        vista.empresa.nome_com_filial(),
         vista.competencia.por_extenso()
     );
     let tem = app.comparacao.is_some();

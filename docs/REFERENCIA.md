@@ -74,7 +74,7 @@ Fica em `_controle\{CNPJ}`, dentro da pasta principal.
 
 | Item | Conteúdo |
 | --- | --- |
-| `controle.json` | Último NSU, hora da última consulta sem novidade, situação e nome de cada nota, e o que falta organizar |
+| `controle.json` | Último NSU, filiais que já vieram na consulta, hora da última consulta sem novidade, situação e nome de cada nota, e o que falta organizar |
 | `notas\{competência}\{chave}.xml` | XML original de toda nota baixada, qualquer que seja a escolha de arquivos |
 | `eventos\{NSU}.xml` | Cancelamentos, substituições e outros eventos |
 | `nao-lidos\{NSU}.xml` | Documentos que o programa não entendeu |

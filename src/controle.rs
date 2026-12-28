@@ -38,6 +38,9 @@ pub struct Controle {
     pub gravadas: BTreeMap<String, Gravada>,
     /// Notas guardadas que ainda faltam na pasta da empresa, ou que faltam atualizar.
     pub pendentes: BTreeMap<String, Competencia>,
+    /// Outros estabelecimentos que já vieram na consulta deste, pelo CNPJ, com o nome.
+    /// Cada um tem a sua própria pasta de controle.
+    pub filiais: BTreeMap<String, String>,
 }
 
 /// Onde a nota está na pasta da empresa.

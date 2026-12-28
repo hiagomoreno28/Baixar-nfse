@@ -76,6 +76,21 @@ impl Documento {
             .collect()
     }
 
+    /// Outro CNPJ da mesma empresa: matriz e filiais têm os 8 primeiros caracteres iguais.
+    pub fn e_outro_estabelecimento_de(&self, outro: &Documento) -> bool {
+        let (este, outro) = (self.normalizado(), outro.normalizado());
+        este.len() == 14 && outro.len() == 14 && este != outro && este[..8] == outro[..8]
+    }
+
+    /// `Matriz` ou `Filial 0002`, pelo número depois da barra. `None` se não for CNPJ.
+    pub fn estabelecimento(&self) -> Option<String> {
+        let puro = self.normalizado();
+        (puro.len() == 14).then(|| match &puro[8..12] {
+            "0001" => "Matriz".into(),
+            ordem => format!("Filial {ordem}"),
+        })
+    }
+
     /// `99.999.001/0001-00`.
     pub fn formatado(&self) -> String {
         let puro = self.normalizado();
@@ -180,6 +195,17 @@ impl fmt::Display for Competencia {
 pub struct Pessoa {
     pub documento: Documento,
     pub nome: String,
+}
+
+impl Pessoa {
+    /// Nome para as telas. Matriz e filiais têm a mesma razão social, então a filial leva o
+    /// número.
+    pub fn nome_com_filial(&self) -> String {
+        match self.documento.estabelecimento() {
+            Some(qual) if qual != "Matriz" => format!("{}, {}", self.nome, qual.to_lowercase()),
+            _ => self.nome.clone(),
+        }
+    }
 }
 
 /// Posição da empresa consultada na nota.

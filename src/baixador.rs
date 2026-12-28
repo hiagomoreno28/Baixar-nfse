@@ -3,8 +3,13 @@
 //! O download tem duas fases. A primeira guarda tudo o que o Portal mandou na pasta de
 //! controle e avança o NSU. A segunda leva as notas pedidas para a pasta da empresa. Se o
 //! programa cair entre as duas, a próxima execução termina o que ficou pendente.
+//!
+//! A consulta de um CNPJ pode trazer notas de outros estabelecimentos da mesma empresa. Entre
+//! as duas fases, cada nota vai para o controle do estabelecimento que aparece nela, e a
+//! segunda fase roda para cada um, como se ele tivesse sido baixado sozinho.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -14,10 +19,10 @@ use std::time::Duration;
 
 use chrono::{DateTime, Local, TimeDelta};
 
-use crate::controle::{self, Controle, Gravada};
+use crate::controle::{self, Controle, Gravada, Trava};
 use crate::danfse;
 use crate::erro::{Erro, Resultado};
-use crate::modelo::{Arquivos, Competencia, FiltroNotas, Nota, Pessoa, Situacao, Tipo};
+use crate::modelo::{Arquivos, Competencia, Documento, FiltroNotas, Nota, Pessoa, Situacao, Tipo};
 use crate::pastas::{self, gravar};
 use crate::portal::{DocumentoBaixado, Portal, TipoDocumento};
 use crate::xml;
@@ -69,6 +74,8 @@ pub enum Fim {
         chaves_sem_pdf: Vec<String>,
         /// Notas novas que foram para a pasta de outros meses.
         outros_meses: Vec<(Competencia, usize)>,
+        /// Outros estabelecimentos da empresa com notas da competência.
+        filiais: Vec<DaFilial>,
         /// Documentos que ficaram só na pasta de controle, porque o programa não os entendeu
         /// ou porque a empresa não aparece neles.
         nao_organizados: usize,
@@ -77,6 +84,14 @@ pub enum Fim {
         liberado_em: DateTime<Local>,
     },
     Parado,
+}
+
+/// O que foi para a pasta de outro estabelecimento da empresa consultada.
+#[derive(Debug, Clone)]
+pub struct DaFilial {
+    pub empresa: Pessoa,
+    pub notas: Vec<Nota>,
+    pub chaves_sem_pdf: Vec<String>,
 }
 
 type GerarPdf<'a> = &'a dyn Fn(&[u8], Situacao) -> Resultado<Vec<u8>>;
@@ -114,31 +129,30 @@ fn baixar_com(
     if !pedido.pasta_principal.is_dir() {
         return Err(Erro::PastaInacessivel);
     }
-    let cnpj = &pedido.empresa.documento;
-    let _trava = controle::travar(&pedido.pasta_principal, cnpj)?;
-    let controle = controle::carregar(&pedido.pasta_principal, cnpj)?;
-    Download {
-        meios,
-        portal,
-        pedido,
-        andamento,
-        parar,
-        controle,
-        recebeu: false,
-        nao_organizados: 0,
-    }
-    .executar()
+    Download::abrir(meios, portal, pedido.clone(), andamento, parar)?.executar()
 }
 
+/// Um estabelecimento, travado enquanto o download dura.
 struct Download<'a> {
     meios: &'a Meios<'a>,
     portal: &'a dyn Portal,
-    pedido: &'a Pedido,
+    pedido: Pedido,
     andamento: &'a Sender<Andamento>,
     parar: &'a AtomicBool,
+    _trava: Trava,
     controle: Controle,
     recebeu: bool,
     nao_organizados: usize,
+}
+
+/// XMLs que já estão na pasta da empresa e o que falta fazer com eles.
+struct Preparo {
+    leituras: Vec<Leitura>,
+    /// Posição em `leituras` e caminho do PDF.
+    sem_pdf: Vec<(usize, PathBuf)>,
+    outros_meses: BTreeMap<Competencia, usize>,
+    criou: bool,
+    chaves_sem_pdf: Vec<String>,
 }
 
 /// Nota lida da pasta de controle, pronta para ir para a pasta da empresa.
@@ -149,13 +163,190 @@ struct Leitura {
     pedida: bool,
 }
 
-impl Download<'_> {
+/// Segunda fase, para a empresa consultada e os outros estabelecimentos dela.
+fn organizar(consultada: Download<'_>, filiais: Vec<Download<'_>>) -> Resultado<Fim> {
+    let mut todos = vec![consultada];
+    todos.extend(filiais);
+    let mut preparos = Vec::new();
+    for download in &mut todos {
+        preparos.push(download.gravar_xmls()?);
+    }
+
+    let pedidas = || {
+        todos
+            .iter()
+            .zip(&preparos)
+            .flat_map(|(d, p)| d.pedidas(&p.leituras))
+    };
+    let quantas = |tipo| pedidas().filter(|l| l.tipo == tipo).count();
+    let outros_meses = preparos.iter().flat_map(|p| &p.outros_meses).fold(
+        BTreeMap::<Competencia, usize>::new(),
+        |mut soma, (competencia, quantas)| {
+            *soma.entry(*competencia).or_default() += quantas;
+            soma
+        },
+    );
+    todos[0].avisar(Andamento::XmlsGuardados {
+        prestadas: quantas(Tipo::Prestada),
+        tomadas: quantas(Tipo::Tomada),
+        intermediadas: quantas(Tipo::Intermediada),
+        outros_meses: outros_meses.values().sum(),
+    });
+
+    let total = preparos.iter().map(|p| p.sem_pdf.len()).sum();
+    let mut feitos = 0;
+    for (download, preparo) in todos.iter_mut().zip(&mut preparos) {
+        if !download.gerar_pdfs(preparo, &mut feitos, total)? {
+            return Ok(Fim::Parado);
+        }
+    }
+    if total > 0 {
+        todos[0].avisar(Andamento::GerandoPdf {
+            feitos: total,
+            total,
+            nome: String::new(),
+        });
+    }
+
+    let nada_novo = !todos.iter().any(|d| d.recebeu)
+        && !preparos
+            .iter()
+            .any(|p| p.criou || !p.chaves_sem_pdf.is_empty());
+    if nada_novo && let Some(liberado_em) = todos[0].liberado_em() {
+        return Ok(Fim::NenhumaNotaNova { liberado_em });
+    }
+    let nao_organizados = todos.iter().map(|d| d.nao_organizados).sum();
+    let mut cada_um = todos
+        .iter()
+        .zip(preparos)
+        .map(|(download, preparo)| DaFilial {
+            empresa: download.pedido.empresa.clone(),
+            notas: download
+                .pedidas(&preparo.leituras)
+                .map(|l| l.nota.clone())
+                .collect(),
+            chaves_sem_pdf: preparo.chaves_sem_pdf,
+        });
+    let Some(DaFilial {
+        notas,
+        chaves_sem_pdf,
+        ..
+    }) = cada_um.next()
+    else {
+        unreachable!("a empresa consultada é sempre a primeira")
+    };
+    Ok(Fim::Concluido {
+        notas,
+        chaves_sem_pdf,
+        outros_meses: outros_meses.into_iter().collect(),
+        filiais: cada_um
+            .filter(|f| !f.notas.is_empty() || !f.chaves_sem_pdf.is_empty())
+            .collect(),
+        nao_organizados,
+    })
+}
+
+impl<'a> Download<'a> {
+    fn abrir(
+        meios: &'a Meios<'a>,
+        portal: &'a dyn Portal,
+        pedido: Pedido,
+        andamento: &'a Sender<Andamento>,
+        parar: &'a AtomicBool,
+    ) -> Resultado<Self> {
+        let cnpj = &pedido.empresa.documento;
+        let trava = controle::travar(&pedido.pasta_principal, cnpj)?;
+        let controle = controle::carregar(&pedido.pasta_principal, cnpj)?;
+        Ok(Self {
+            meios,
+            portal,
+            pedido,
+            andamento,
+            parar,
+            _trava: trava,
+            controle,
+            recebeu: false,
+            nao_organizados: 0,
+        })
+    }
+
     fn executar(mut self) -> Resultado<Fim> {
         // Dentro da 1 hora não consulta, mas ainda organiza o que já está guardado.
         if self.liberado_em().is_none() && !self.consultar_tudo()? {
             return Ok(Fim::Parado);
         }
-        self.organizar()
+        let filiais = self.separar_filiais()?;
+        organizar(self, filiais)
+    }
+
+    /// Passa as notas de outros estabelecimentos para o controle deles. Devolve todos os que
+    /// já apareceram na consulta deste CNPJ.
+    fn separar_filiais(&mut self) -> Resultado<Vec<Self>> {
+        let mut filiais = BTreeMap::new();
+        for (cnpj, nome) in &self.controle.filiais {
+            let empresa = Pessoa {
+                documento: Documento(cnpj.clone()),
+                nome: nome.clone(),
+            };
+            filiais.insert(cnpj.clone(), self.filial(empresa)?);
+        }
+
+        let desta = self.pedido.empresa.documento.clone();
+        let mut mudaram = Vec::new();
+        for (chave, competencia) in self.a_organizar()? {
+            let Some((nota, xml)) = self.ler_guardada(&chave, competencia)? else {
+                continue;
+            };
+            let outros = xml::outros_estabelecimentos(&nota, &desta);
+            // Na nota entre matriz e filial, cada uma fica com a sua cópia.
+            if !outros.is_empty() && xml::tipo_para(&nota, &desta).is_none() {
+                mudaram.push((chave.clone(), competencia));
+            }
+            for mut empresa in outros {
+                let cnpj = empresa.documento.normalizado();
+                if empresa.nome.is_empty() {
+                    empresa.nome.clone_from(&self.pedido.empresa.nome);
+                }
+                let filial = match filiais.entry(cnpj.clone()) {
+                    Entry::Occupied(aberta) => aberta.into_mut(),
+                    Entry::Vacant(vaga) => {
+                        self.controle.filiais.insert(cnpj, empresa.nome.clone());
+                        vaga.insert(self.filial(empresa)?)
+                    }
+                };
+                let destino = filial.guardado(competencia, &chave);
+                if !destino.exists() {
+                    gravar(&destino, &xml)?;
+                    filial.controle.pendentes.insert(chave.clone(), competencia);
+                    filial.recebeu = true;
+                }
+            }
+        }
+        for filial in filiais.values_mut() {
+            for (chave, situacao) in &self.controle.situacoes {
+                filial.mudar_situacao(chave, *situacao);
+            }
+            filial.salvar()?;
+        }
+
+        // Só sai daqui o que já está anotado no controle da filial.
+        for (chave, _) in &mudaram {
+            self.controle.pendentes.remove(chave);
+        }
+        self.salvar()?;
+        for (chave, competencia) in mudaram {
+            fs::remove_file(self.guardado(competencia, &chave))?;
+        }
+        Ok(filiais.into_values().collect())
+    }
+
+    /// O mesmo pedido, para outro estabelecimento.
+    fn filial(&self, empresa: Pessoa) -> Resultado<Self> {
+        let pedido = Pedido {
+            empresa,
+            ..self.pedido.clone()
+        };
+        Self::abrir(self.meios, self.portal, pedido, self.andamento, self.parar)
     }
 
     /// `Some` enquanto o Portal não aceita nova consulta.
@@ -273,23 +464,26 @@ impl Download<'_> {
         if evento.situacao == Situacao::Normal {
             return;
         }
-        let atual = self
-            .controle
-            .situacoes
-            .entry(evento.chave_nota.clone())
-            .or_default();
+        self.mudar_situacao(&evento.chave_nota, evento.situacao);
+    }
+
+    /// Se a nota já está na pasta da empresa, volta a ficar pendente, para refazer o PDF.
+    fn mudar_situacao(&mut self, chave: &str, nova: Situacao) {
+        let atual = self.controle.situacoes.entry(chave.into()).or_default();
         // Substituída também é cancelada, e diz mais.
-        if *atual != Situacao::Substituida {
-            *atual = evento.situacao;
+        if *atual == nova || *atual == Situacao::Substituida {
+            return;
         }
-        if let Some(gravada) = self.controle.gravadas.get(&evento.chave_nota) {
+        *atual = nova;
+        if let Some(gravada) = self.controle.gravadas.get(chave) {
             self.controle
                 .pendentes
-                .insert(evento.chave_nota, gravada.competencia);
+                .insert(chave.into(), gravada.competencia);
         }
     }
 
-    fn organizar(mut self) -> Resultado<Fim> {
+    /// Leva os XMLs para a pasta da empresa e vê quais PDFs faltam.
+    fn gravar_xmls(&mut self) -> Resultado<Preparo> {
         let empresa = pastas::pasta_da_empresa(&self.pedido.pasta_principal, &self.pedido.empresa)?;
         let mut leituras = Vec::new();
         for (chave, competencia) in self.a_organizar()? {
@@ -304,21 +498,16 @@ impl Download<'_> {
 
         let mut criou = false;
         let mut outros_meses = BTreeMap::<Competencia, usize>::new();
-        let (mut prestadas, mut tomadas, mut intermediadas) = (0, 0, 0);
-        let mut sem_pdf_ainda = Vec::new();
-        for leitura in &leituras {
+        let mut sem_pdf = Vec::new();
+        for (i, leitura) in leituras.iter().enumerate() {
             let chave = &leitura.nota.chave;
             if !leitura.pedida && !self.controle.gravadas.contains_key(chave) {
                 self.controle.pendentes.remove(chave);
                 continue;
             }
-            if leitura.nota.competencia == self.pedido.competencia {
-                match leitura.tipo {
-                    Tipo::Prestada => prestadas += 1,
-                    Tipo::Tomada => tomadas += 1,
-                    Tipo::Intermediada => intermediadas += 1,
-                }
-            } else if !self.controle.gravadas.contains_key(chave) {
+            if leitura.nota.competencia != self.pedido.competencia
+                && !self.controle.gravadas.contains_key(chave)
+            {
                 *outros_meses.entry(leitura.nota.competencia).or_default() += 1;
             }
             let caminho = self.caminho(&empresa, leitura);
@@ -327,74 +516,68 @@ impl Download<'_> {
             }
             let pdf = com_extensao(&caminho, "pdf");
             if self.falta_pdf(leitura, &pdf) {
-                sem_pdf_ainda.push((leitura, pdf));
+                sem_pdf.push((i, pdf));
             } else {
                 self.controle.pendentes.remove(chave);
             }
         }
         // Os nomes escolhidos ficam anotados antes da parte demorada.
         self.salvar()?;
-        self.avisar(Andamento::XmlsGuardados {
-            prestadas,
-            tomadas,
-            intermediadas,
-            outros_meses: outros_meses.values().sum(),
-        });
+        Ok(Preparo {
+            leituras,
+            sem_pdf,
+            outros_meses,
+            criou,
+            chaves_sem_pdf: Vec::new(),
+        })
+    }
 
-        let total = sem_pdf_ainda.len();
-        let mut chaves_sem_pdf = Vec::new();
-        for (feitos, (leitura, destino)) in sem_pdf_ainda.into_iter().enumerate() {
+    /// `feitos` e `total` contam todos os estabelecimentos. Devolve falso se a pessoa mandou
+    /// parar.
+    fn gerar_pdfs(
+        &mut self,
+        preparo: &mut Preparo,
+        feitos: &mut usize,
+        total: usize,
+    ) -> Resultado<bool> {
+        for (i, destino) in std::mem::take(&mut preparo.sem_pdf) {
             if self.parou() {
                 self.salvar()?;
-                return Ok(Fim::Parado);
+                return Ok(false);
             }
             let nome = destino.file_stem().unwrap_or_default();
             self.avisar(Andamento::GerandoPdf {
-                feitos,
+                feitos: *feitos,
                 total,
                 nome: nome.to_string_lossy().into_owned(),
             });
+            *feitos += 1;
+            let leitura = &preparo.leituras[i];
             let situacao = leitura.nota.situacao;
             let gerado = (self.meios.gerar_pdf)(&leitura.xml, situacao)
                 .and_then(|pdf| gravar(&destino, &pdf));
             let chave = &leitura.nota.chave;
             if gerado.is_ok() {
-                criou = true;
+                preparo.criou = true;
                 self.controle.pendentes.remove(chave);
                 if let Some(gravada) = self.controle.gravadas.get_mut(chave) {
                     gravada.pdf = Some(situacao);
                 }
             } else {
                 // Continua pendente: a próxima execução tenta de novo.
-                chaves_sem_pdf.push(chave.clone());
+                preparo.chaves_sem_pdf.push(chave.clone());
             }
         }
-        if total > 0 {
-            self.avisar(Andamento::GerandoPdf {
-                feitos: total,
-                total,
-                nome: String::new(),
-            });
-        }
         self.salvar()?;
+        Ok(true)
+    }
 
-        if !self.recebeu
-            && !criou
-            && chaves_sem_pdf.is_empty()
-            && let Some(liberado_em) = self.liberado_em()
-        {
-            return Ok(Fim::NenhumaNotaNova { liberado_em });
-        }
-        Ok(Fim::Concluido {
-            notas: leituras
-                .into_iter()
-                .filter(|l| l.pedida && l.nota.competencia == self.pedido.competencia)
-                .map(|l| l.nota)
-                .collect(),
-            chaves_sem_pdf,
-            outros_meses: outros_meses.into_iter().collect(),
-            nao_organizados: self.nao_organizados,
-        })
+    /// Notas da competência e do tipo pedidos.
+    fn pedidas<'l>(&self, leituras: &'l [Leitura]) -> impl Iterator<Item = &'l Leitura> {
+        let competencia = self.pedido.competencia;
+        leituras
+            .iter()
+            .filter(move |l| l.pedida && l.nota.competencia == competencia)
     }
 
     /// As pendentes de qualquer mês e todas as guardadas da competência pedida.
@@ -405,7 +588,7 @@ impl Download<'_> {
             empresa,
             competencia,
             ..
-        } = self.pedido;
+        } = &self.pedido;
         for caminho in controle::xmls_guardados(pasta_principal, &empresa.documento, *competencia)?
         {
             if let Some(chave) = caminho.file_stem().and_then(|n| n.to_str()) {
@@ -417,12 +600,7 @@ impl Download<'_> {
 
     /// `None` se a empresa não aparece na nota ou se o arquivo guardado foi estragado.
     fn ler(&self, chave: &str, competencia: Competencia) -> Resultado<Option<Leitura>> {
-        let xml = match fs::read(self.guardado(competencia, chave)) {
-            Ok(xml) => xml,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
-        };
-        let Ok(mut nota) = xml::ler_nota(&xml) else {
+        let Some((mut nota, xml)) = self.ler_guardada(chave, competencia)? else {
             return Ok(None);
         };
         nota.situacao = self
@@ -439,6 +617,20 @@ impl Download<'_> {
                 tipo,
             }),
         )
+    }
+
+    /// `None` se o arquivo sumiu ou foi estragado.
+    fn ler_guardada(
+        &self,
+        chave: &str,
+        competencia: Competencia,
+    ) -> Resultado<Option<(Nota, Vec<u8>)>> {
+        let xml = match fs::read(self.guardado(competencia, chave)) {
+            Ok(xml) => xml,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        Ok(xml::ler_nota(&xml).ok().map(|nota| (nota, xml)))
     }
 
     /// Caminho sem extensão. Na primeira vez, escolhe um nome que não esteja em uso.

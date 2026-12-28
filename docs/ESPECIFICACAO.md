@@ -102,6 +102,7 @@ Pasta principal
 - A empresa é reconhecida pelo CNPJ, para uma mudança de razão social não criar outra pasta.
 - A competência vem do campo `dCompet` do XML, não da data de emissão.
 - Prestada ou tomada depende da posição do CNPJ da empresa na nota. Nota em que ela é só intermediária vai para uma pasta Intermediadas.
+- Matriz e filiais têm pastas separadas, uma por CNPJ, mesmo quando as notas vêm todas na mesma consulta. Vale o CNPJ que está na nota: se o prestador emitiu para o CNPJ da matriz, ela fica na matriz. Na nota entre matriz e filial, cada uma fica com a sua cópia.
 - Se dois arquivos ficarem com o mesmo nome, o final da chave de acesso entra no nome.
 - Baixar de novo não duplica: a chave de acesso identifica a nota.
 - Os eventos de cancelamento e substituição também são guardados, e atualizam a situação e o PDF da nota.

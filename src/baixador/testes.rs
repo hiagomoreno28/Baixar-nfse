@@ -150,6 +150,7 @@ fn concluido(fim: Resultado<Fim>) -> Conclusao {
             chaves_sem_pdf,
             outros_meses,
             nao_organizados,
+            ..
         } => (notas, chaves_sem_pdf, outros_meses, nao_organizados),
         outro => panic!("esperava Concluido, veio {outro:?}"),
     }
@@ -326,4 +327,147 @@ fn nao_consulta_sem_pasta_nem_com_empresa_em_uso() {
     c.pedido.pasta_principal = c.principal.path().join("nao existe");
     assert!(matches!(c.baixar(), Err(Erro::PastaInacessivel)));
     assert_eq!(c.portal.consultas.get(), 0);
+}
+
+const FILIAL: &str = "99999001000281";
+
+/// A mesma nota, tomada pela filial.
+fn nota_da_filial(nsu: u64, fim: u32, competencia: &str) -> DocumentoBaixado {
+    let mut documento = nota(nsu, fim, competencia);
+    let xml = String::from_utf8(documento.xml).unwrap();
+    documento.xml = xml.replace("99999001000100", FILIAL).into_bytes();
+    documento
+}
+
+fn da_filial(c: &Cenario, mes: &str) -> Vec<String> {
+    let pasta = c
+        .principal
+        .path()
+        .join(format!("Padaria Modelo Ltda - {FILIAL}"))
+        .join(mes)
+        .join("Tomadas");
+    let Ok(itens) = fs::read_dir(pasta) else {
+        return vec![];
+    };
+    let mut nomes: Vec<_> = itens
+        .map(|i| i.unwrap().file_name().into_string().unwrap())
+        .collect();
+    nomes.sort();
+    nomes
+}
+
+fn filiais(fim: Resultado<Fim>) -> Vec<DaFilial> {
+    match fim.unwrap() {
+        Fim::Concluido { filiais, .. } => filiais,
+        outro => panic!("esperava Concluido, veio {outro:?}"),
+    }
+}
+
+fn controle_da_filial(c: &Cenario) -> Controle {
+    controle::carregar(c.principal.path(), &Documento(FILIAL.into())).unwrap()
+}
+
+#[test]
+fn nota_da_filial_vai_para_a_pasta_da_filial() {
+    let c = Cenario::novo(vec![
+        nota(1, 1, "2026-11-30"),
+        nota_da_filial(2, 2, "2026-11-30"),
+        nota_da_filial(3, 3, "2026-10-31"),
+    ]);
+    let Fim::Concluido {
+        notas,
+        outros_meses,
+        filiais,
+        nao_organizados,
+        ..
+    } = c.baixar().unwrap()
+    else {
+        panic!("não concluiu");
+    };
+    assert_eq!((notas.len(), nao_organizados), (1, 0));
+    assert_eq!(outros_meses, [(Competencia { ano: 2026, mes: 10 }, 1)]);
+    assert_eq!(filiais.len(), 1);
+    assert_eq!(filiais[0].empresa.documento.0, FILIAL);
+    assert_eq!(filiais[0].notas.len(), 1);
+
+    assert_eq!(c.arquivos("2026-11").len(), 2);
+    assert!(c.arquivos("2026-10").is_empty());
+    assert_eq!(da_filial(&c, "2026-11").len(), 2);
+    assert_eq!(da_filial(&c, "2026-10").len(), 2);
+    assert!(c.controle().pendentes.is_empty());
+    // A tela Notas baixadas lê cada uma como se fosse uma empresa.
+    let lista = |empresa: &Pessoa| {
+        crate::acervo::listar(c.principal.path(), empresa, NOVEMBRO)
+            .unwrap()
+            .len()
+    };
+    assert_eq!(lista(&c.pedido.empresa), 1);
+    assert_eq!(lista(&filiais[0].empresa), 1);
+    // Quem baixar a filial pelo certificado dela começa do primeiro NSU.
+    assert_eq!(controle_da_filial(&c).ultimo_nsu, 0);
+}
+
+/// Antes de separar por filial, estas notas ficavam só na pasta de controle da matriz.
+#[test]
+fn nota_da_filial_ja_guardada_e_separada_sem_consultar() {
+    let c = Cenario::novo(vec![nota(1, 1, "2026-11-30")]);
+    concluido(c.baixar());
+    let antiga = nota_da_filial(2, 2, "2026-11-30");
+    let guardada = controle::xml_guardado(
+        c.principal.path(),
+        &c.pedido.empresa.documento,
+        NOVEMBRO,
+        &antiga.chave,
+    );
+    gravar(&guardada, &antiga.xml).unwrap();
+    let consultas = c.portal.consultas.get();
+
+    assert_eq!(filiais(c.baixar())[0].notas.len(), 1);
+    assert_eq!(c.portal.consultas.get(), consultas);
+    assert_eq!(da_filial(&c, "2026-11").len(), 2);
+    assert!(!guardada.exists());
+    assert!(matches!(c.baixar(), Ok(Fim::NenhumaNotaNova { .. })));
+}
+
+#[test]
+fn cancelamento_posterior_chega_a_filial() {
+    let c = Cenario::novo(vec![nota_da_filial(1, 1, "2026-11-30")]);
+    concluido(c.baixar());
+    c.portal.documentos.borrow_mut().push(cancelamento(2, 1));
+    c.passar_uma_hora();
+    assert_eq!(
+        filiais(c.baixar())[0].notas[0].situacao,
+        Situacao::Cancelada
+    );
+    let gravadas = controle_da_filial(&c).gravadas;
+    assert_eq!(gravadas[&chave(1)].pdf, Some(Situacao::Cancelada));
+}
+
+#[test]
+fn nota_entre_matriz_e_filial_fica_nas_duas() {
+    let mut entre = nota(1, 1, "2026-11-30");
+    entre.xml = String::from_utf8(entre.xml)
+        .unwrap()
+        .replace("99999006000100</CNPJ>", &format!("{FILIAL}</CNPJ>"))
+        .into_bytes();
+    let c = Cenario::novo(vec![entre]);
+    let Fim::Concluido { notas, filiais, .. } = c.baixar().unwrap() else {
+        panic!("não concluiu");
+    };
+    assert_eq!((notas.len(), filiais[0].notas.len()), (1, 1));
+    assert_eq!(c.arquivos("2026-11").len(), 2);
+    assert_eq!(
+        controle_da_filial(&c).gravadas[&chave(1)].tipo,
+        Tipo::Prestada
+    );
+}
+
+#[test]
+fn filial_em_uso_nao_perde_a_nota() {
+    let c = Cenario::novo(vec![nota_da_filial(1, 1, "2026-10-31")]);
+    let trava = controle::travar(c.principal.path(), &Documento(FILIAL.into())).unwrap();
+    assert!(matches!(c.baixar(), Err(Erro::EmpresaEmUso)));
+    drop(trava);
+    concluido(c.baixar());
+    assert_eq!(da_filial(&c, "2026-10").len(), 2);
 }
