@@ -28,7 +28,7 @@ A demonstração abre as mesmas telas com empresas fictícias, sem certificado n
 | `CLAUDE.md` | Por onde continuar e regras do projeto |
 | `docs/ESPECIFICACAO.md` | O que o programa faz e as decisões tomadas |
 | `docs/REFERENCIA.md` | Campos do XML, resposta da API e regras vindas da automação em Python |
-| `docs/telas/` | Imagens das dez telas |
+| `docs/telas/` | Imagens das telas |
 | `src/` | Código, com um módulo por responsabilidade |
 | `instalador/` | Instalador do Windows, com o atalho na área de trabalho |
 | `icone/` | Ícone do programa |

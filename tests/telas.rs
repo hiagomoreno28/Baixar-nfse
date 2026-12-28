@@ -184,11 +184,57 @@ fn filial_tem_a_sua_pasta_e_a_sua_lista() {
     });
     p.clicar("Baixar XML e PDF");
     p.ver("Download concluído");
-    let filial = "Padaria Modelo Ltda - 99999001000281";
+    let filial = "Padaria Modelo Ltda - 99999001000230";
     assert_eq!(contar(&p.servicos.principal().join(filial), "pdf"), 2);
-    p.clicar("Filial 0002, 99.999.001/0002-81, 2, 0, 2");
+    p.clicar("Filial 0002, 99.999.001/0002-30, 2, 0, 2");
     p.ver("Padaria Modelo Ltda, filial 0002, ");
     p.ver("0 de 2 conferidas");
+}
+
+#[test]
+fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
+    let mut p = Pessoa::com_empresa(|_| {});
+    p.clicar("Filiais");
+    p.ver("Matriz, 99.999.001/0001-00");
+    p.janela.step();
+    p.janela
+        .event(egui::Event::Text("99.999.002/0002-20".into()));
+    p.clicar("Incluir");
+    p.ver("Esse CNPJ é de outra empresa.");
+    for _ in 0..18 {
+        p.janela.key_press(egui::Key::Backspace);
+    }
+    p.janela.step();
+    p.janela.event(egui::Event::Text("2".into()));
+    p.clicar("Incluir");
+    p.ver("Todos juntos, 2 CNPJs, Escolhido");
+    p.clicar("Pronto");
+    p.ver("Matriz e 1 filial, certificado válido até");
+    p.clicar("Baixar XML e PDF");
+    p.ver("Download concluído");
+    // Doze da matriz e cinco da filial.
+    p.ver("Matriz, 99.999.001/0001-00, 12, 4, 8");
+    p.ver("Filial 0002, 99.999.001/0002-30, 5, 0, 5");
+    let principal = p.servicos.principal();
+    let da_filial = principal.join("Padaria Modelo Ltda - 99999001000230");
+    assert_eq!(contar(&da_filial, "pdf"), 5);
+    assert_eq!(contar(&principal, "pdf"), 17);
+
+    // A filial fica na lista de empresas. Escolhida por lá, vai sozinha.
+    p.clicar("Baixar outra empresa");
+    p.ver("filial 0002, 99.999.001/0002-30, ");
+    p.janela
+        .get_by_label_contains("filial 0002, 99.999.001/0002-30, ")
+        .click();
+    p.ver("99.999.001/0002-30, certificado válido até");
+    p.clicar("Filiais");
+    p.clicar("Retirar filial 0002");
+    p.clicar("Pronto");
+    p.ver("99.999.001/0001-00, certificado válido até");
+    p.clicar("Trocar empresa");
+    p.ver("Padaria Modelo Ltda, 99.999.001/0001-00, ");
+    let filial = p.janela.query_by_label_contains("99.999.001/0002-30");
+    assert!(filial.is_none());
 }
 
 #[test]

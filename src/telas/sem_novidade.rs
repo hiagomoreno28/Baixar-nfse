@@ -26,9 +26,12 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         |_| {},
     );
     let certificado = &concluido.certificado;
-    let trocar = cartao_da_empresa(ui, &certificado.empresa, &detalhe_do(certificado), |ui| {
-        Botao::novo("Trocar empresa").mostrar(ui)
-    });
+    let trocar = cartao_da_empresa(
+        ui,
+        &certificado.pessoa().nome_com_filial(),
+        &detalhe_do(certificado, concluido.outros.len()),
+        |ui| Botao::novo("Trocar empresa").mostrar(ui),
+    );
     ui.add_space(20.0);
 
     let (mut ver, mut outra) = (false, false);

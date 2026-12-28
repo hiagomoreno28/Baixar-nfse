@@ -53,6 +53,7 @@ As imagens das telas estão em [docs/telas](telas).
 | Importar certificado | Escolhe o .pfx e digita a senha | Mostra a empresa, instala no Windows e descarta a senha |
 | Baixar notas | Escolhe empresa, competência, prestadas ou tomadas, e XML, PDF ou os dois | Mostra a pasta de destino e os últimos downloads |
 | Escolher empresa | Busca e seleciona na lista | Mostra os certificados válidos em ordem alfabética e lê empresa e CNPJ deles |
+| Matriz e filiais | Inclui filial pelo número ou pelo CNPJ e escolhe todos juntos ou um só | Confere o CNPJ, guarda a filial e consulta um CNPJ depois do outro |
 | Baixando | Acompanha ou para | Mostra as etapas e quantos PDFs já saíram |
 | Resultado | Abre a pasta, refaz os PDFs que falharam ou segue para a conferência | Lista as notas, com as que têm problema primeiro |
 | Nenhuma nota nova | Vê as notas já baixadas ou troca de empresa | Informa a hora em que o Portal libera nova consulta |
@@ -102,7 +103,8 @@ Pasta principal
 - A empresa é reconhecida pelo CNPJ, para uma mudança de razão social não criar outra pasta.
 - A competência vem do campo `dCompet` do XML, não da data de emissão.
 - Prestada ou tomada depende da posição do CNPJ da empresa na nota. Nota em que ela é só intermediária vai para uma pasta Intermediadas.
-- Matriz e filiais têm pastas separadas, uma por CNPJ, mesmo quando as notas vêm todas na mesma consulta. Vale o CNPJ que está na nota: se o prestador emitiu para o CNPJ da matriz, ela fica na matriz. Na nota entre matriz e filial, cada uma fica com a sua cópia.
+- O Portal só entrega as notas do CNPJ consultado. No primeiro uso real, a consulta da matriz não trouxe nenhuma nota de filial, então cada filial tem a própria consulta, com o certificado da empresa. A pessoa pode baixar todos os estabelecimentos no mesmo download; o que o Portal recusar aparece no resultado e não impede os outros.
+- Matriz e filiais têm pastas separadas, uma por CNPJ, mesmo se as notas vierem na mesma consulta. Vale o CNPJ que está na nota: se o prestador emitiu para o CNPJ da matriz, ela fica na matriz. Na nota entre matriz e filial, cada uma fica com a sua cópia.
 - Se dois arquivos ficarem com o mesmo nome, o final da chave de acesso entra no nome.
 - Baixar de novo não duplica: a chave de acesso identifica a nota.
 - Os eventos de cancelamento e substituição também são guardados, e atualizam a situação e o PDF da nota.

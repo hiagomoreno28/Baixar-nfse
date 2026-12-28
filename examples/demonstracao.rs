@@ -15,13 +15,14 @@ use std::time::{Duration, Instant};
 
 use baixar_nfse::app::App;
 use eframe::egui::{
-    self, Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, ViewportCommand, pos2,
+    self, Event, Key, Modifiers, MouseWheelUnit, PointerButton, Pos2, ViewportCommand, pos2,
 };
 use ficticio::Ficticio;
 
 enum Passo {
     Clicar(Pos2),
     Digitar(&'static str),
+    Teclar(Key),
     Rolar(f32),
     Esperar(u64),
     Foto(&'static str),
@@ -61,12 +62,26 @@ fn roteiro() -> Vec<Passo> {
         Clicar(pos2(500.0, 398.0)),
         Esperar(300),
         Foto("04-baixar-notas"),
+        Clicar(pos2(905.0, 217.0)),
+        Esperar(300),
+        Digitar("2"),
+        Foto("11-filiais"),
+        Teclar(Key::Enter),
+        Esperar(300),
+        Foto("11-todas-juntas"),
+        Digitar("99.999.002/0002-20"),
+        Teclar(Key::Enter),
+        Esperar(300),
+        Foto("11-cnpj-errado"),
+        Teclar(Key::Escape),
+        Esperar(300),
+        Foto("04-todas-juntas"),
         Clicar(pos2(1030.0, 527.0)),
         Esperar(300),
         Foto("06-conectando"),
         Esperar(2400),
         Foto("06-baixando"),
-        Esperar(11000),
+        Esperar(14000),
         Foto("07-resultado"),
         Clicar(notas),
         Esperar(1500),
@@ -135,6 +150,17 @@ impl eframe::App for Demonstracao {
                 }
             }
             Some(Passo::Digitar(texto)) => entrada.events.push(Event::Text(texto.into())),
+            Some(Passo::Teclar(key)) => {
+                for pressed in [true, false] {
+                    entrada.events.push(Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    });
+                }
+            }
             Some(Passo::Rolar(quanto)) => {
                 entrada.events.push(Event::PointerMoved(pos2(600.0, 500.0)));
                 entrada.events.push(Event::MouseWheel {

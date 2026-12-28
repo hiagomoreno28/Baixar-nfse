@@ -27,7 +27,12 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         },
     );
     let certificado = &download.certificado;
-    cartao_da_empresa(ui, &certificado.empresa, &detalhe_do(certificado), |_| {});
+    cartao_da_empresa(
+        ui,
+        &certificado.pessoa().nome_com_filial(),
+        &detalhe_do(certificado, download.outros.len()),
+        |_| {},
+    );
     ui.add_space(20.0);
     andamento(ui, download);
     if parar {
@@ -128,6 +133,13 @@ fn etapas(ui: &mut Ui, download: &Download, com_pdf: bool) {
         }
         None if baixou => "Nenhuma nova. Usando as que já estavam guardadas".into(),
         None => "Procurando notas novas".into(),
+    };
+    let baixadas = match &download.consultando {
+        Some(empresa) if !baixou => {
+            let qual = empresa.documento.estabelecimento().unwrap_or_default();
+            format!("{baixadas}. Consultando: {}", qual.to_lowercase())
+        }
+        _ => baixadas,
     };
     let guardados = download.guardados.map_or("Aguardando".into(), |g| {
         let Guardados {

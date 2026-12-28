@@ -9,7 +9,7 @@ use super::pecas::{
 use crate::acervo::outra_parte;
 use crate::app::{App, Vista};
 use crate::baixador::{DaFilial, Fim};
-use crate::modelo::{Arquivos, Nota, Situacao, Tipo};
+use crate::modelo::{Arquivos, Nota, Pessoa, Situacao, Tipo};
 use crate::telas::Tela;
 use crate::tema::{cores, media, normal};
 use crate::xml;
@@ -23,6 +23,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         chaves_sem_pdf,
         outros_meses,
         filiais,
+        falhas,
         nao_organizados,
     } = &concluido.fim
     else {
@@ -67,10 +68,20 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         .collect();
     linhas.sort_by_key(|(ordem, _, nota)| (*ordem, std::cmp::Reverse(nota.emissao)));
 
-    let quantas = |tipo| linhas.iter().filter(|(_, t, _)| *t == tipo).count();
+    // Os números somam todos os estabelecimentos. A lista é só da empresa consultada.
+    let quantas = |tipo| {
+        let da_empresa = linhas.iter().filter(|(_, t, _)| *t == tipo).count();
+        da_empresa + filiais.iter().map(|f| do_tipo(f, tipo)).sum::<usize>()
+    };
+    let todas = notas.len() + filiais.iter().map(|f| f.notas.len()).sum::<usize>();
+    let sem_pdf = chaves_sem_pdf.len()
+        + filiais
+            .iter()
+            .map(|f| f.chaves_sem_pdf.len())
+            .sum::<usize>();
     let mes = pedido.competencia.nome_do_mes();
     let mut itens = vec![
-        (notas.len(), format!("notas de {mes}")),
+        (todas, format!("notas de {mes}")),
         (quantas(Tipo::Prestada), "prestadas".into()),
         (quantas(Tipo::Tomada), "tomadas".into()),
     ];
@@ -80,22 +91,20 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     }
     let com_pdf = pedido.arquivos != Arquivos::Xml;
     itens.push(if com_pdf {
-        (
-            notas.len() - linhas.iter().filter(|l| l.0 == 0).count(),
-            "PDFs gerados".into(),
-        )
+        (todas.saturating_sub(sem_pdf), "PDFs gerados".into())
     } else {
-        (notas.len(), "XMLs salvos".into())
+        (todas, "XMLs salvos".into())
     });
     numeros(ui, &itens);
     ui.add_space(20.0);
 
     let mut tentar = false;
-    let sem_pdf = chaves_sem_pdf.len()
-        + filiais
-            .iter()
-            .map(|f| f.chaves_sem_pdf.len())
-            .sum::<usize>();
+    for (empresa, motivo) in falhas {
+        let qual = empresa.documento.estabelecimento().unwrap_or_default();
+        let titulo = format!("{qual}: a consulta não foi feita");
+        faixa(ui, Icone::Alerta, c.erro, &titulo, motivo, |_| {});
+        ui.add_space(20.0);
+    }
     if sem_pdf > 0 {
         let (titulo, detalhe) = match sem_pdf {
             1 => (
@@ -142,7 +151,12 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         ui.add_space(20.0);
     }
 
-    let filial = outros_estabelecimentos(ui, filiais);
+    let desta = DaFilial {
+        empresa: pedido.empresa.clone(),
+        notas: notas.clone(),
+        chaves_sem_pdf: chaves_sem_pdf.clone(),
+    };
+    let filial = por_estabelecimento(ui, &desta, filiais);
     if linhas.is_empty() {
         let vazio = format!(
             "Nenhuma nota de {mes} no Portal até agora. A prefeitura pode ainda não ter enviado."
@@ -180,8 +194,8 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         });
     }
 
-    let vista = filial.map(|f| Vista {
-        empresa: f.empresa.clone(),
+    let vista = filial.map(|empresa| Vista {
+        empresa,
         competencia: pedido.competencia,
     });
     if let Some(vista) = vista {
@@ -199,14 +213,23 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Tabela das filiais que vieram na mesma consulta. Devolve a que foi clicada.
-fn outros_estabelecimentos<'a>(ui: &mut Ui, filiais: &'a [DaFilial]) -> Option<&'a DaFilial> {
+fn do_tipo(de: &DaFilial, tipo: Tipo) -> usize {
+    let cnpj = &de.empresa.documento;
+    de.notas
+        .iter()
+        .filter(|n| xml::tipo_para(n, cnpj) == Some(tipo))
+        .count()
+}
+
+/// Tabela de matriz e filiais, se houver mais de um. Devolve a empresa que foi clicada.
+fn por_estabelecimento(ui: &mut Ui, desta: &DaFilial, filiais: &[DaFilial]) -> Option<Pessoa> {
     if filiais.is_empty() {
         return None;
     }
     let c = cores(ui);
-    texto(ui, "Outros estabelecimentos", media(15.0), c.texto);
-    let detalhe = "Vieram na mesma consulta. Cada um tem a sua pasta. Clique para ver as notas.";
+    let nome = |de: &DaFilial| de.empresa.documento.estabelecimento().unwrap_or_default();
+    texto(ui, "Por estabelecimento", media(15.0), c.texto);
+    let detalhe = "Cada um tem a sua pasta. Clique para ver as notas.";
     texto(ui, detalhe, normal(13.0), c.texto_secundario);
     ui.add_space(6.0);
     let colunas = [
@@ -216,22 +239,22 @@ fn outros_estabelecimentos<'a>(ui: &mut Ui, filiais: &'a [DaFilial]) -> Option<&
         a_direita("Prestadas", 0.13),
         a_direita("Tomadas", 0.13),
     ];
-    let clicada = tabela(ui, &colunas, filiais.len(), true, |i| {
-        let DaFilial { empresa, notas, .. } = &filiais[i];
-        let quantas = |tipo| {
-            let do_tipo = |n: &&Nota| xml::tipo_para(n, &empresa.documento) == Some(tipo);
-            notas.iter().filter(do_tipo).count().to_string()
-        };
+    let todos: Vec<&DaFilial> = std::iter::once(desta).chain(filiais).collect();
+    let clicada = tabela(ui, &colunas, todos.len(), true, |i| {
+        let este = todos[i];
         vec![
-            Celula::Nome(empresa.documento.estabelecimento().unwrap_or_default()),
-            Celula::Mono(empresa.documento.formatado()),
-            Celula::Mono(notas.len().to_string()),
-            Celula::Mono(quantas(Tipo::Prestada)),
-            Celula::Mono(quantas(Tipo::Tomada)),
+            Celula::Nome(nome(este)),
+            Celula::Mono(este.empresa.documento.formatado()),
+            Celula::Mono(este.notas.len().to_string()),
+            Celula::Mono(do_tipo(este, Tipo::Prestada).to_string()),
+            Celula::Mono(do_tipo(este, Tipo::Tomada).to_string()),
         ]
     });
     ui.add_space(20.0);
-    clicada.map(|i| &filiais[i])
+    let titulo = format!("Notas: {}", nome(desta).to_lowercase());
+    texto(ui, titulo, media(15.0), c.texto);
+    ui.add_space(6.0);
+    clicada.map(|i| todos[i].empresa.clone())
 }
 
 pub fn nome_do_tipo(tipo: Tipo) -> &'static str {

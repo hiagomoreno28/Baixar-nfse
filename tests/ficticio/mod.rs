@@ -16,7 +16,7 @@ const NOTA: &str = include_str!("../exemplos/nota.xml");
 const CANCELAMENTO: &str = include_str!("../exemplos/cancelamento.xml");
 const CHAVE: &str = "99999991299999006000100000000000051226110000005120";
 const PADARIA: &str = "99999001000100";
-const FILIAL: &str = "99999001000281";
+const FILIAL: &str = "99999001000230";
 
 /// Senha que abre o .pfx de mentira.
 pub const SENHA: &str = "teste";
@@ -92,6 +92,7 @@ impl Servicos for Ficticio {
     fn portal(&self, _: Certificado) -> Box<dyn Portal> {
         Box::new(PortalFicticio {
             documentos: documentos(self.quantas, self.da_filial),
+            da_filial: documentos(0, 5),
             demora: self.demora,
         })
     }
@@ -128,13 +129,20 @@ pub fn competencia() -> Competencia {
 
 struct PortalFicticio {
     documentos: Vec<DocumentoBaixado>,
+    /// O que vem quando a consulta é pelo CNPJ da filial.
+    da_filial: Vec<DocumentoBaixado>,
     demora: Duration,
 }
 
 impl Portal for PortalFicticio {
-    fn consultar(&self, _: &Documento, nsu: u64) -> Resultado<Vec<DocumentoBaixado>> {
+    fn consultar(&self, cnpj: &Documento, nsu: u64) -> Resultado<Vec<DocumentoBaixado>> {
         std::thread::sleep(self.demora);
-        let novos = self.documentos.iter().filter(|d| d.nsu >= nsu);
+        let documentos = if cnpj.0 == FILIAL {
+            &self.da_filial
+        } else {
+            &self.documentos
+        };
+        let novos = documentos.iter().filter(|d| d.nsu >= nsu);
         Ok(novos.take(50).cloned().collect())
     }
 }

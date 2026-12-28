@@ -28,6 +28,13 @@ pub struct Escolha {
 
 /// Janela por cima da tela, se a escolha estiver aberta.
 pub fn mostrar(app: &mut App, ui: &mut Ui) {
+    if app.escolha.is_none() {
+        return;
+    }
+    let todos = match &app.certificados {
+        Ok(_) => Ok(app.estabelecimentos()),
+        Err(e) => Err(e.to_string()),
+    };
     let Some(escolha) = &mut app.escolha else {
         return;
     };
@@ -63,24 +70,19 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
             let altura = ALTURA_DA_LISTA.min(ui.ctx().content_rect().height() - RESTO_DA_JANELA);
             ui.allocate_ui(vec2(ui.available_width(), altura), |ui| {
                 ui.set_min_height(altura);
-                let todos = match &app.certificados {
+                let todos = match &todos {
                     Ok(todos) => todos,
                     Err(e) => {
-                        texto(ui, e.to_string(), normal(14.5), c.erro);
+                        texto(ui, e, normal(14.5), c.erro);
                         return;
                     }
                 };
-                let servem: Vec<&Certificado> = todos
+                let achados: Vec<&Certificado> = todos
                     .iter()
-                    .filter(|x| x.validade_em(hoje) != Validade::Vencido)
-                    .collect();
-                let achados: Vec<&Certificado> = servem
-                    .iter()
-                    .copied()
                     .filter(|x| x.combina_com(&escolha.busca))
                     .collect();
                 if achados.is_empty() {
-                    let vazio = if servem.is_empty() {
+                    let vazio = if todos.is_empty() {
                         "Nenhum certificado válido neste computador. Importe um .pfx em \
                          Certificados."
                     } else {
@@ -99,7 +101,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
                     .show(ui, |ui| {
                         tabela(ui, &colunas, achados.len(), true, |i| {
                             vec![
-                                Celula::Nome(achados[i].empresa.clone()),
+                                Celula::Nome(achados[i].pessoa().nome_com_filial()),
                                 Celula::Mono(achados[i].cnpj.formatado()),
                                 Celula::Mono(achados[i].validade.format("%d/%m/%Y").to_string()),
                             ]

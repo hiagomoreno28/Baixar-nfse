@@ -1,5 +1,6 @@
 //! Janela principal: o que está aberto, o que está em andamento e a troca de telas.
 
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,16 +11,18 @@ use chrono::Local;
 use eframe::egui::{self, Context};
 
 use crate::acervo::{self, Guardada};
-use crate::baixador::{self, Andamento, Fim, Pedido};
-use crate::certificado::Certificado;
+use crate::baixador::{self, Andamento, Fim, Outro, Pedido};
+use crate::certificado::{self, Certificado, Validade};
 use crate::config::{Config, UltimoDownload};
 use crate::dominio::{self, Lancamento, Linha};
 use crate::erro::{Erro, Resultado};
-use crate::modelo::{Arquivos, Competencia, FiltroNotas, Pessoa, Tipo};
+use crate::modelo::{Arquivos, Competencia, Documento, FiltroNotas, Pessoa, Tipo};
 use crate::pastas;
 use crate::servicos::{DoWindows, Servicos};
 use crate::tarefa::{Tarefa, terminou};
-use crate::telas::{self, Tela, certificados::Importacao, escolher::Escolha, notas::Visor};
+use crate::telas::{
+    self, Tela, certificados::Importacao, escolher::Escolha, filiais::Filiais, notas::Visor,
+};
 use crate::tema::{self, Aparencia};
 
 pub struct App {
@@ -35,10 +38,14 @@ pub struct App {
     pub(crate) certificados: Resultado<Vec<Certificado>>,
     lendo_certificados: Option<Tarefa<Vec<Certificado>>>,
     pub(crate) escolha: Option<Escolha>,
+    /// Janela de matriz e filiais, da empresa escolhida.
+    pub(crate) filiais: Option<Filiais>,
     pub(crate) importacao: Option<Importacao>,
     escolhendo_pasta: Option<Tarefa<Option<PathBuf>>>,
 
     pub(crate) empresa: Option<Certificado>,
+    /// Baixa também os outros estabelecimentos da empresa, cada um para a sua pasta.
+    pub(crate) juntas: bool,
     pub(crate) competencia: Competencia,
     pub(crate) filtro: FiltroNotas,
     pub(crate) arquivos: Arquivos,
@@ -84,6 +91,10 @@ pub(crate) struct Comparada {
 pub(crate) struct Download {
     pub pedido: Pedido,
     pub certificado: Certificado,
+    /// Outros estabelecimentos pedidos no mesmo download.
+    pub outros: Vec<Certificado>,
+    /// Qual está sendo consultado, quando há mais de um.
+    pub consultando: Option<Pessoa>,
     pub conectado: bool,
     /// Quando o Portal pediu para esperar.
     pub espera: Option<Duration>,
@@ -108,6 +119,7 @@ pub(crate) struct Guardados {
 pub(crate) struct Concluido {
     pub pedido: Pedido,
     pub certificado: Certificado,
+    pub outros: Vec<Certificado>,
     pub fim: Fim,
 }
 
@@ -120,6 +132,7 @@ impl Download {
         while let Ok(novidade) = self.andamento.try_recv() {
             self.espera = None;
             match novidade {
+                Andamento::Consultando(empresa) => self.consultando = Some(empresa),
                 Andamento::Conectado => self.conectado = true,
                 Andamento::Aguardando { espera } => self.espera = Some(espera),
                 Andamento::NotasBaixadas {
@@ -182,9 +195,11 @@ impl App {
             certificados: Ok(Vec::new()),
             lendo_certificados: None,
             escolha: None,
+            filiais: None,
             importacao: None,
             escolhendo_pasta: None,
             empresa: None,
+            juntas: false,
             // Quem baixa costuma fechar o mês que passou.
             competencia: Competencia::de(Local::now().date_naive()).anterior(),
             filtro: FiltroNotas::default(),
@@ -302,8 +317,80 @@ impl App {
     pub(crate) fn escolheu_empresa(&mut self, ctx: &Context, certificado: Certificado) {
         self.escolha = None;
         self.empresa = Some(certificado);
+        // Escolher a empresa pela matriz já inclui as filiais.
+        let todas = self.da_mesma_empresa();
+        self.juntas = todas.len() > 1
+            && self.empresa.as_ref().map(|c| &c.cnpj) == todas.first().map(|c| &c.cnpj);
         self.nova_escolha();
         self.mudou_a_escolha(ctx);
+    }
+
+    /// O que dá para consultar: a empresa de cada certificado e as filiais cadastradas.
+    pub(crate) fn estabelecimentos(&self) -> Vec<Certificado> {
+        self.certificados.as_ref().map_or_else(
+            |_| Vec::new(),
+            |lista| {
+                let hoje = Local::now().date_naive();
+                let mut validos = lista.clone();
+                validos.retain(|c| c.validade_em(hoje) != Validade::Vencido);
+                certificado::com_filiais(&validos, &self.config.filiais)
+            },
+        )
+    }
+
+    /// Matriz e filiais da empresa escolhida, uma vez cada.
+    pub(crate) fn da_mesma_empresa(&self) -> Vec<Certificado> {
+        let Some(atual) = &self.empresa else {
+            return Vec::new();
+        };
+        let mut lista = self.estabelecimentos();
+        lista.retain(|c| c.cnpj == atual.cnpj || c.cnpj.e_outro_estabelecimento_de(&atual.cnpj));
+        lista.sort_by_key(|c| (c.cnpj.normalizado(), Reverse(c.validade)));
+        lista.dedup_by(|a, b| a.cnpj == b.cnpj);
+        lista
+    }
+
+    /// Os que vão no mesmo download, além da empresa escolhida.
+    pub(crate) fn outros(&self) -> Vec<Certificado> {
+        let (true, Some(atual)) = (self.juntas, &self.empresa) else {
+            return Vec::new();
+        };
+        let mut lista = self.da_mesma_empresa();
+        lista.retain(|c| c.cnpj != atual.cnpj);
+        lista
+    }
+
+    /// Todos os estabelecimentos no mesmo download.
+    pub(crate) fn escolheu_todas(&mut self, ctx: &Context) {
+        if let Some(primeira) = self.da_mesma_empresa().into_iter().next() {
+            self.escolheu_empresa(ctx, primeira);
+        }
+    }
+
+    /// Só um estabelecimento, mesmo que a empresa tenha outros.
+    pub(crate) fn escolheu_so(&mut self, ctx: &Context, certificado: Certificado) {
+        self.escolheu_empresa(ctx, certificado);
+        self.juntas = false;
+    }
+
+    /// Guarda a filial para as próximas vezes e passa a baixar todas juntas.
+    pub(crate) fn incluir_filial(&mut self, ctx: &Context, cnpj: Documento) {
+        // Quem tem certificado próprio já está na lista, sem cadastrar.
+        if !self.da_mesma_empresa().iter().any(|c| c.cnpj == cnpj) {
+            self.config.filiais.insert(cnpj.normalizado());
+        }
+        self.escolheu_todas(ctx);
+        self.salvar_config();
+    }
+
+    /// Tira da lista a filial escolhida e volta para as outras. As notas dela continuam na pasta.
+    pub(crate) fn retirar_filial(&mut self, ctx: &Context) {
+        let Some(atual) = &self.empresa else {
+            return;
+        };
+        self.config.filiais.remove(&atual.cnpj.normalizado());
+        self.escolheu_todas(ctx);
+        self.salvar_config();
     }
 
     // ---- download
@@ -332,10 +419,7 @@ impl App {
     }
 
     fn pessoa(&self) -> Option<Pessoa> {
-        self.empresa.as_ref().map(|c| Pessoa {
-            documento: c.cnpj.clone(),
-            nome: c.empresa.clone(),
-        })
+        self.empresa.as_ref().map(Certificado::pessoa)
     }
 
     pub(crate) fn baixar(&mut self, ctx: &Context) {
@@ -353,17 +437,29 @@ impl App {
             notas: self.filtro,
             arquivos: self.arquivos,
         };
-        self.iniciar(ctx, pedido, certificado);
+        self.iniciar(ctx, pedido, certificado, self.outros());
     }
 
     /// Repete o último pedido: refaz só os PDFs que faltam.
     pub(crate) fn tentar_de_novo(&mut self, ctx: &Context) {
         if let Some(concluido) = self.resultado.take() {
-            self.iniciar(ctx, concluido.pedido, concluido.certificado);
+            let Concluido {
+                pedido,
+                certificado,
+                outros,
+                ..
+            } = concluido;
+            self.iniciar(ctx, pedido, certificado, outros);
         }
     }
 
-    fn iniciar(&mut self, ctx: &Context, pedido: Pedido, certificado: Certificado) {
+    fn iniciar(
+        &mut self,
+        ctx: &Context,
+        pedido: Pedido,
+        certificado: Certificado,
+        outros: Vec<Certificado>,
+    ) {
         if self.download.is_some() {
             return;
         }
@@ -372,9 +468,17 @@ impl App {
         let fim = {
             let (servicos, pedido) = (self.servicos.clone(), pedido.clone());
             let (certificado, parar) = (certificado.clone(), parar.clone());
+            let outros = outros.clone();
             Tarefa::nova(ctx, move || {
                 let portal = servicos.portal(certificado);
-                baixador::baixar(&*portal, &pedido, &envia, &parar)
+                let outros: Vec<Outro> = outros
+                    .into_iter()
+                    .map(|c| Outro {
+                        empresa: c.pessoa(),
+                        portal: servicos.portal(c),
+                    })
+                    .collect();
+                baixador::baixar(&*portal, &pedido, &outros, &envia, &parar)
             })
         };
         self.vista = Some(Vista {
@@ -384,6 +488,8 @@ impl App {
         self.download = Some(Download {
             pedido,
             certificado,
+            outros,
+            consultando: None,
             conectado: false,
             espera: None,
             baixadas: None,
@@ -427,6 +533,7 @@ impl App {
                     notas,
                     chaves_sem_pdf,
                     filiais,
+                    falhas,
                     nao_organizados,
                     ..
                 } = &fim
@@ -445,7 +552,7 @@ impl App {
                     for f in filiais.iter().rev() {
                         anotar(&f.empresa, f.notas.len(), f.chaves_sem_pdf.len());
                     }
-                    let avisos = chaves_sem_pdf.len() + nao_organizados;
+                    let avisos = chaves_sem_pdf.len() + falhas.len() + nao_organizados;
                     anotar(&download.pedido.empresa, notas.len(), avisos);
                     self.salvar_config();
                     Tela::Resultado
@@ -455,6 +562,7 @@ impl App {
                 self.resultado = Some(Concluido {
                     pedido: download.pedido,
                     certificado: download.certificado,
+                    outros: download.outros,
                     fim,
                 });
                 etapa

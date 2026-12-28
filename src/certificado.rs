@@ -9,7 +9,7 @@ use std::path::Path;
 use chrono::NaiveDate;
 
 use crate::erro::Resultado;
-use crate::modelo::{Documento, sem_acento};
+use crate::modelo::{Documento, Pessoa, sem_acento};
 
 #[cfg(windows)]
 pub(crate) use self::windows::com_certificado;
@@ -20,6 +20,7 @@ const DIAS_DE_AVISO: i64 = 30;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Certificado {
     pub empresa: String,
+    /// Do titular ou, depois de `da_filial`, da filial que vai ser consultada com ele.
     pub cnpj: Documento,
     pub validade: NaiveDate,
     /// Localiza o certificado no Windows sem guardar chave nem arquivo.
@@ -35,6 +36,21 @@ pub enum Validade {
 }
 
 impl Certificado {
+    /// O mesmo certificado, para consultar outro estabelecimento da empresa.
+    pub fn da_filial(&self, cnpj: Documento) -> Self {
+        Self {
+            cnpj,
+            ..self.clone()
+        }
+    }
+
+    pub fn pessoa(&self) -> Pessoa {
+        Pessoa {
+            documento: self.cnpj.clone(),
+            nome: self.empresa.clone(),
+        }
+    }
+
     pub fn validade_em(&self, hoje: NaiveDate) -> Validade {
         match (self.validade - hoje).num_days() {
             dias if dias < 0 => Validade::Vencido,
@@ -50,6 +66,28 @@ impl Certificado {
         simplificar(&self.empresa).contains(&busca)
             || (!no_cnpj.is_empty() && self.cnpj.normalizado().contains(&no_cnpj))
     }
+}
+
+/// Junta as filiais cadastradas aos certificados, em ordem. A filial que tem certificado
+/// próprio usa o dela; as outras usam o da mesma empresa que vence por último.
+pub fn com_filiais<'a>(
+    certificados: &[Certificado],
+    filiais: impl IntoIterator<Item = &'a String>,
+) -> Vec<Certificado> {
+    let mut lista = certificados.to_vec();
+    for cnpj in filiais {
+        let cnpj = Documento(cnpj.clone());
+        if certificados.iter().any(|c| c.cnpj == cnpj) {
+            continue;
+        }
+        let da_empresa = certificados
+            .iter()
+            .filter(|c| cnpj.e_outro_estabelecimento_de(&c.cnpj))
+            .max_by_key(|c| c.validade);
+        lista.extend(da_empresa.map(|c| c.da_filial(cnpj)));
+    }
+    ordenar(&mut lista);
+    lista
 }
 
 /// Ordem alfabética, sem diferenciar maiúscula nem acento. Na mesma empresa, o que vence
@@ -204,6 +242,29 @@ mod testes {
                 "ZELADORIA TESTE"
             ]
         );
+    }
+
+    #[test]
+    fn filial_usa_o_certificado_da_empresa() {
+        let certificados = [
+            da_empresa("PADARIA MODELO", "99999001000159", 2027),
+            da_empresa("PADARIA MODELO", "99999001000159", 2028),
+            da_empresa("PADARIA MODELO", "99999001000310", 2026),
+            da_empresa("OFICINA EXEMPLO", "99999002000101", 2029),
+        ];
+        let filiais = ["99999001000230", "99999001000310", "99999009000274"].map(String::from);
+        let lista: Vec<_> = com_filiais(&certificados, &filiais)
+            .into_iter()
+            .map(|c| (c.cnpj.0, c.validade.format("%Y").to_string()))
+            .collect();
+        let esperado = [
+            ("99999002000101", "2029"),
+            ("99999001000159", "2028"),
+            ("99999001000159", "2027"),
+            ("99999001000230", "2028"),
+            ("99999001000310", "2026"),
+        ];
+        assert_eq!(lista, esperado.map(|(a, b)| (a.into(), b.into())));
     }
 
     #[test]

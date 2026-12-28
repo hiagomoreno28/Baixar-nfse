@@ -58,7 +58,7 @@ fn importa_o_certificado_e_baixa_uma_nota() {
         arquivos: Arquivos::Xml,
     };
     let (envia, _recebe) = mpsc::channel();
-    let fim = baixador::baixar(&portal, &pedido, &envia, &AtomicBool::new(false)).unwrap();
+    let fim = baixador::baixar(&portal, &pedido, &[], &envia, &AtomicBool::new(false)).unwrap();
     assert!(matches!(fim, Fim::Concluido { notas, .. } if notas.len() == 1));
     assert!(
         principal
