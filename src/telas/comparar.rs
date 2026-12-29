@@ -8,7 +8,7 @@ use super::pecas::{
     duas_pontas, faixa, icone_solto, nota_de_rodape, numeros, tabela,
 };
 use crate::app::App;
-use crate::dominio::{Comparacao, Linha, valor_da_nota};
+use crate::dominio::{self, Comparacao, Linha, valor_da_nota};
 use crate::telas::Tela;
 use crate::tema::{Cores, cores};
 
@@ -188,10 +188,9 @@ fn celulas(linha: &Linha, c: Cores) -> Vec<Celula> {
     ]
 }
 
-fn dias_de_diferenca(linha: &Linha) -> i64 {
-    let datas = linha
-        .nota
-        .as_ref()
-        .zip(linha.lancamento.as_ref().and_then(|l| l.data));
-    datas.map_or(0, |(nota, data)| (nota.emissao - data).num_days().abs())
+fn dias_de_diferenca(linha: &Linha) -> u64 {
+    let par = linha.nota.as_ref().zip(linha.lancamento.as_ref());
+    par.map_or(0, |(nota, lancamento)| {
+        dominio::dias_de_diferenca(nota, lancamento)
+    })
 }

@@ -339,6 +339,8 @@ pub struct Nota {
     pub emissao: NaiveDate,
     /// Vem de `dCompet`, não da emissão.
     pub competencia: Competencia,
+    /// `dCompet` inteiro. Há quem lance a nota no Domínio por ele.
+    pub dia_da_competencia: NaiveDate,
     pub prestador: Pessoa,
     pub tomador: Option<Pessoa>,
     pub intermediario: Option<Pessoa>,

@@ -202,6 +202,7 @@ A regra é a mesma do script de conferência que já existe: junta as notas do P
 - O relatório de Acompanhamento de Entradas não traz CNPJ nem ISS. A comparação é por número e nome do prestador, e confere valor e data.
 - Número no formato ano mais sequencial (2026000000041) equivale a 41.
 - Diferença de 1 centavo é arredondamento. Data com 1 dia de diferença merece aviso, não erro.
+- A nota pode ter sido lançada pela data de emissão ou pela de competência. Qualquer uma das duas confere.
 - Nota cancelada no Portal e lançada no Domínio aparece como diferença.
 - Nota só no Domínio pode ser de prefeitura que ainda não envia ao Portal Nacional.
 - A nota que está igual nos dois lados, com número, valor e data, é marcada como conferida sozinha. As outras continuam para conferir, e a comparação nunca desmarca nenhuma.
