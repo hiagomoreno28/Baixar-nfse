@@ -10,7 +10,7 @@ use std::time::Duration;
 use chrono::Local;
 use eframe::egui::{self, Context};
 
-use crate::acervo::{self, Guardada};
+use crate::acervo::{self, Baixada, Guardada};
 use crate::baixador::{self, Andamento, Fim, Outro, Pedido, Procurar};
 use crate::certificado::{self, Certificado, Validade};
 use crate::config::{Config, UltimoDownload};
@@ -22,6 +22,7 @@ use crate::servicos::{DoWindows, Servicos};
 use crate::tarefa::{Tarefa, terminou};
 use crate::telas::{
     self, Tela,
+    baixadas::EscolhaBaixada,
     certificados::Importacao,
     escolher::Escolha,
     filiais::{Filiais, Pergunta},
@@ -66,6 +67,10 @@ pub struct App {
     pub(crate) notas: Vec<Guardada>,
     lendo_notas: Option<Tarefa<Vec<Guardada>>>,
     pub(crate) visor: Visor,
+    /// Tudo o que há na pasta principal, para escolher na tela Notas.
+    baixadas: Vec<Baixada>,
+    lendo_baixadas: Option<Tarefa<Vec<Baixada>>>,
+    pub(crate) escolha_baixada: Option<EscolhaBaixada>,
     pub(crate) comparacao: Option<Comparada>,
     lendo_relatorio: Option<Tarefa<Option<Relatorio>>>,
     trabalhando: Option<Tarefa<()>>,
@@ -242,6 +247,9 @@ impl App {
             notas: Vec::new(),
             lendo_notas: None,
             visor: Visor::default(),
+            baixadas: Vec::new(),
+            lendo_baixadas: None,
+            escolha_baixada: None,
             comparacao: None,
             lendo_relatorio: None,
             trabalhando: None,
@@ -268,7 +276,10 @@ impl App {
             tela
         };
         match self.tela {
-            Tela::Notas => self.ler_notas(ctx),
+            Tela::Notas => {
+                self.ler_notas(ctx);
+                self.ler_baixadas(ctx);
+            }
             Tela::Certificados | Tela::Configuracao => self.ler_certificados(ctx),
             _ => {}
         }
@@ -291,7 +302,7 @@ impl App {
     }
 
     pub(crate) fn lendo_notas(&self) -> bool {
-        self.lendo_notas.is_some()
+        self.lendo_notas.is_some() || (self.vista.is_none() && self.lendo_baixadas.is_some())
     }
 
     fn errou(&mut self, titulo: &str, erro: &Erro) {
@@ -682,6 +693,89 @@ impl App {
         self.ir_para(ctx, Tela::Notas);
     }
 
+    fn ler_baixadas(&mut self, ctx: &Context) {
+        if let Some(principal) = self.config.pasta_principal.clone() {
+            self.lendo_baixadas = Some(Tarefa::nova(ctx, move || acervo::baixadas(&principal)));
+        }
+    }
+
+    pub(crate) fn tem_baixadas(&self) -> bool {
+        !self.baixadas.is_empty()
+    }
+
+    /// Em ordem alfabética, com a matriz antes das filiais. O nome é o do certificado, quando
+    /// a empresa tem um neste computador.
+    pub(crate) fn baixadas_com_nome(&self) -> Vec<Baixada> {
+        let certificados = self.certificados.as_deref().unwrap_or_default();
+        let mut lista = self.baixadas.clone();
+        for Baixada { empresa, .. } in &mut lista {
+            let cnpj = &empresa.documento;
+            let dela = certificados.iter().find(|c| {
+                c.cnpj.normalizado() == cnpj.normalizado()
+                    || c.cnpj.e_outro_estabelecimento_de(cnpj)
+            });
+            if let Some(certificado) = dela {
+                empresa.nome.clone_from(&certificado.empresa);
+            }
+        }
+        lista.sort_by_cached_key(|b| {
+            let Pessoa { documento, nome } = &b.empresa;
+            (certificado::simplificar(nome), documento.normalizado())
+        });
+        lista
+    }
+
+    /// Matriz e filiais que têm nota baixada.
+    pub(crate) fn baixadas_da_empresa(&self, cnpj: &Documento) -> Vec<Baixada> {
+        let mut lista = self.baixadas_com_nome();
+        lista.retain(|b| {
+            let outro = &b.empresa.documento;
+            outro.normalizado() == cnpj.normalizado() || outro.e_outro_estabelecimento_de(cnpj)
+        });
+        lista.sort_by_key(|b| b.empresa.documento.normalizado());
+        lista
+    }
+
+    /// Sem mês, continua no que está na tela. Se a empresa não tem esse, abre o mais recente.
+    pub(crate) fn olhar(&mut self, ctx: &Context, baixada: &Baixada, mes: Option<Competencia>) {
+        let atual = self.vista.as_ref().map(|v| v.competencia);
+        let mes = mes
+            .or(atual.filter(|mes| baixada.meses.contains(mes)))
+            .or(baixada.meses.first().copied());
+        if let Some(competencia) = mes {
+            let empresa = baixada.empresa.clone();
+            self.ver_notas(
+                ctx,
+                Vista {
+                    empresa,
+                    competencia,
+                },
+            );
+        }
+    }
+
+    /// Quem abre o programa e vai direto a Notas vê o último download.
+    fn abrir_a_ultima(&mut self, ctx: &Context) {
+        if self.vista.is_some() || self.tela != Tela::Notas {
+            return;
+        }
+        let ultima = self.config.ultimos.iter().find_map(|u| {
+            let cnpj = |b: &&Baixada| b.empresa.documento.normalizado() == u.cnpj;
+            let baixada = self.baixadas.iter().find(cnpj)?;
+            (baixada.meses.contains(&u.competencia)).then(|| Vista {
+                empresa: Pessoa {
+                    nome: u.empresa.clone(),
+                    ..baixada.empresa.clone()
+                },
+                competencia: u.competencia,
+            })
+        });
+        if ultima.is_some() {
+            self.vista = ultima;
+            self.ler_notas(ctx);
+        }
+    }
+
     fn ler_notas(&mut self, ctx: &Context) {
         let (Some(vista), Some(principal)) =
             (self.vista.clone(), self.config.pasta_principal.clone())
@@ -824,6 +918,14 @@ impl App {
             Some(Err(e)) => self.errou("Não foi possível ler as notas baixadas", &e),
             None => {}
         }
+        match terminou(&mut self.lendo_baixadas) {
+            Some(Ok(baixadas)) => {
+                self.baixadas = baixadas;
+                self.abrir_a_ultima(ctx);
+            }
+            Some(Err(e)) => self.errou("Não foi possível ler a pasta principal", &e),
+            None => {}
+        }
         match terminou(&mut self.lendo_relatorio) {
             Some(Ok(Some((arquivo, lancamentos)))) => self.comparar(arquivo, &lancamentos),
             Some(Err(e)) => self.errou("O relatório não foi lido", &e),
@@ -849,6 +951,8 @@ impl App {
         self.notas.clear();
         self.comparacao = None;
         self.visor = Visor::default();
+        self.baixadas.clear();
+        self.vista = None;
         self.mudou_a_escolha(ctx);
     }
 }

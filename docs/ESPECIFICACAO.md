@@ -58,7 +58,7 @@ As imagens das telas estão em [docs/telas](telas).
 | Baixando | Acompanha ou para | Mostra as etapas e quantos PDFs já saíram |
 | Resultado | Abre a pasta, refaz os PDFs que falharam ou segue para a conferência | Lista as notas, com as que têm problema primeiro |
 | Nenhuma nota nova | Vê as notas já baixadas ou troca de empresa | Informa a hora em que o Portal libera nova consulta |
-| Notas baixadas | Passa de nota em nota, vê o PDF e marca como conferida | Filtra as que faltam conferir e guarda as marcações |
+| Notas baixadas | Escolhe empresa, filial e mês, passa de nota em nota, vê o PDF e marca como conferida | Mostra só o que já foi baixado, abre no último download, filtra as que faltam conferir e guarda as marcações |
 | Comparar com o Domínio | Escolhe o relatório de entradas exportado do Domínio | Separa o que falta, o que tem diferença, o que só existe no Domínio e o que confere |
 
 A lista de escolha é do próprio programa e lê os certificados do Windows.
@@ -193,6 +193,7 @@ O PDF é montado a partir do XML, então o programa sempre baixa o XML, mesmo qu
 - **PDF:** a pasta da nota recebe só o PDF. O XML fica numa pasta de controle do programa, dentro da pasta principal.
 - **XML:** a pasta recebe só o XML. O PDF pode ser gerado depois, sem consultar o Portal de novo.
 - Na tela Notas baixadas, o PDF aparece mesmo que a pessoa tenha salvado só o XML.
+- A escolha de empresa, filial e mês em Notas baixadas lê as pastas da pasta principal. Não consulta o Portal, e a empresa aparece mesmo sem certificado no computador.
 
 ## Conferência com o Domínio
 

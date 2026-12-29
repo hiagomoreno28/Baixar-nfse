@@ -5,6 +5,7 @@ use eframe::egui::{
     TextureOptions, Ui, UiBuilder, pos2, vec2,
 };
 
+use super::baixadas;
 use super::pecas::{
     ALTURA_DO_BOTAO, Botao, Icone, botao_de_icone, cabecalho, clicavel, cortado, descrever,
     divisor, foco, icone, moldura, nota_de_rodape, segmentos, texto,
@@ -72,29 +73,32 @@ impl Visor {
 }
 
 pub fn mostrar(app: &mut App, ui: &mut Ui) {
-    let Some(vista) = app.vista.clone() else {
-        cabecalho(ui, "Notas baixadas", "Nenhuma empresa escolhida.", |_| {});
-        let explicacao =
-            "Escolha a empresa e o mês em Baixar, ou clique num dos últimos downloads.";
-        nota_de_rodape(ui, explicacao);
-        ui.add_space(12.0);
-        if Botao::novo("Ir para Baixar").principal().mostrar(ui) {
-            app.ir_para(ui.ctx(), Tela::Baixar);
-        }
-        return;
-    };
-    let detalhe = format!(
-        "{}, {}",
-        vista.empresa.nome_com_filial(),
-        vista.competencia.por_extenso()
-    );
     let tem = !app.notas.is_empty();
-    let comparar = cabecalho(ui, "Notas baixadas", &detalhe, |ui| {
+    let detalhe = "Escolha a empresa, a filial e o mês entre os que já foram baixados.";
+    let comparar = cabecalho(ui, "Notas baixadas", detalhe, |ui| {
         tem && Botao::novo("Comparar com o Domínio").mostrar(ui)
     });
     if comparar {
         app.aviso = None;
         app.tela = Tela::Comparar;
+        return;
+    }
+    if app.vista.is_none() && !app.tem_baixadas() {
+        if app.lendo_notas() {
+            nota_de_rodape(ui, "Lendo as notas.");
+            return;
+        }
+        nota_de_rodape(ui, "Nenhuma nota foi baixada ainda.");
+        ui.add_space(12.0);
+        if Botao::novo("Ir para Baixar").principal().mostrar(ui) {
+            app.ir_para(ui.ctx(), Tela::Baixar);
+        }
+        return;
+    }
+    baixadas::campos(app, ui);
+    ui.add_space(16.0);
+    if app.vista.is_none() {
+        nota_de_rodape(ui, "Escolha uma empresa para ver as notas.");
         return;
     }
 

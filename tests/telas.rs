@@ -23,7 +23,15 @@ impl Pessoa {
         let pasta = tempfile::tempdir().unwrap();
         let mut servicos = Ficticio::em(pasta.path());
         ajustar(&mut servicos);
-        let servicos = Arc::new(servicos);
+        Self::abrir(Arc::new(servicos), pasta)
+    }
+
+    /// Fecha o programa e abre outra vez, com as mesmas pastas.
+    fn reabrir(self) -> Self {
+        Self::abrir(self.servicos, self._pasta)
+    }
+
+    fn abrir(servicos: Arc<Ficticio>, pasta: tempfile::TempDir) -> Self {
         let do_app = servicos.clone();
         let janela = Harness::builder()
             .with_size(egui::vec2(1200.0, 840.0))
@@ -196,8 +204,45 @@ fn filial_tem_a_sua_pasta_e_a_sua_lista() {
     let filial = "Padaria Modelo Ltda - 99999001000230";
     assert_eq!(contar(&p.servicos.principal().join(filial), "pdf"), 2);
     p.clicar("Filial 0002, 99.999.001/0002-30, 2, 0, 2");
-    p.ver("Padaria Modelo Ltda, filial 0002, ");
+    p.ver("Estabelecimento: Filial 0002");
     p.ver("0 de 2 conferidas");
+    p.clicar("Estabelecimento: Filial 0002");
+    p.clicar("Matriz, 99.999.001/0001-00");
+    p.ver("Estabelecimento: Matriz");
+    p.ver("0 de 3 conferidas");
+}
+
+#[test]
+fn notas_ja_baixadas_sem_passar_por_baixar() {
+    let mut p = Pessoa::com_empresa(|s| s.quantas = 3);
+    p.baixar_com_filiais("Baixar XML e PDF", "0");
+    p.ver("Download concluído");
+    // Outra empresa, sem certificado neste computador, com um mês só.
+    let outra = "Mercado Antigo - 99999005000100/2025-02/Tomadas";
+    std::fs::create_dir_all(p.servicos.principal().join(outra)).unwrap();
+
+    // Abre de novo: Notas mostra o último download sem escolher nada em Baixar.
+    let mut p = p.reabrir();
+    p.clicar("Notas");
+    p.ver("Empresa: Padaria Modelo Ltda");
+    p.ver("0 de 3 conferidas");
+    p.clicar("Empresa: Padaria Modelo Ltda");
+    p.ver("Padaria Modelo Ltda, 99.999.001/0001-00, Matriz");
+    p.janela.step();
+    p.janela.event(egui::Event::Text("mercado".into()));
+    p.janela.step();
+    p.janela.key_press(egui::Key::Enter);
+    p.ver("Empresa: Mercado Antigo");
+    p.ver("Competência: Fevereiro de 2025");
+    p.ver("Nenhuma nota desta empresa e deste mês");
+
+    // Mês novo na pasta da mesma empresa.
+    let mes = "Mercado Antigo - 99999005000100/2025-03/Tomadas";
+    std::fs::create_dir_all(p.servicos.principal().join(mes)).unwrap();
+    p.clicar("Notas");
+    p.clicar("Competência: Fevereiro de 2025");
+    p.clicar("Março de 2025");
+    p.ver("Competência: Março de 2025");
 }
 
 #[test]

@@ -28,6 +28,7 @@ pub enum Icone {
     Cadeado,
     Esquerda,
     Direita,
+    Baixo,
     Fechar,
     Maximizar,
     Minimizar,
@@ -129,6 +130,7 @@ pub fn icone(pincel: &Painter, qual: Icone, centro: Pos2, tamanho: f32, cor: Col
         }
         Icone::Esquerda => linha(&[(15.0, 5.0), (8.0, 12.0), (15.0, 19.0)]),
         Icone::Direita => linha(&[(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)]),
+        Icone::Baixo => linha(&[(5.0, 9.0), (12.0, 16.0), (19.0, 9.0)]),
         Icone::Fechar => {
             linha(&[(5.0, 5.0), (19.0, 19.0)]);
             linha(&[(19.0, 5.0), (5.0, 19.0)]);
