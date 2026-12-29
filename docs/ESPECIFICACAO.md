@@ -204,6 +204,7 @@ A regra é a mesma do script de conferência que já existe: junta as notas do P
 - Diferença de 1 centavo é arredondamento. Data com 1 dia de diferença merece aviso, não erro.
 - Nota cancelada no Portal e lançada no Domínio aparece como diferença.
 - Nota só no Domínio pode ser de prefeitura que ainda não envia ao Portal Nacional.
+- A nota que está igual nos dois lados, com número, valor e data, é marcada como conferida sozinha. As outras continuam para conferir, e a comparação nunca desmarca nenhuma.
 - O resultado pode ser exportado em planilha.
 
 ## Erros

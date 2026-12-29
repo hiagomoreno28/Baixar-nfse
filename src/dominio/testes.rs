@@ -61,6 +61,14 @@ fn separa_o_que_falta_e_o_que_difere() {
             ("91", Confere),
         ]
     );
+    // A cancelada que não foi lançada confere, mas não bateu com nenhuma linha do relatório.
+    let linhas = comparar(&notas, &lancamentos);
+    let bateram: Vec<&str> = linhas
+        .iter()
+        .filter(|l| l.chave_que_bateu().is_some())
+        .map(Linha::numero)
+        .collect();
+    assert_eq!(bateram, ["2026000000041"]);
 }
 
 #[test]

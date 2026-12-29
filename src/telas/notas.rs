@@ -59,6 +59,11 @@ struct Pdf {
 }
 
 impl Visor {
+    /// As notas lidas são desta empresa e deste mês.
+    pub fn e_de(&self, vista: &Vista) -> bool {
+        self.vista.as_ref() == Some(vista)
+    }
+
     /// Verdadeiro se a empresa ou o mês mudou, e então recomeça.
     pub fn mudou_de(&mut self, vista: &Vista) -> bool {
         if self.vista.as_ref() == Some(vista) {

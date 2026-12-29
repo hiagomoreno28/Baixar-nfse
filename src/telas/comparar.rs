@@ -5,7 +5,7 @@ use eframe::egui::{Color32, Ui};
 
 use super::pecas::{
     ALTURA_DO_BOTAO, Botao, Celula, Icone, a_direita, cabecalho, cartao, coluna, dois_textos,
-    duas_pontas, icone_solto, nota_de_rodape, numeros, tabela,
+    duas_pontas, faixa, icone_solto, nota_de_rodape, numeros, tabela,
 };
 use crate::app::App;
 use crate::dominio::{Comparacao, Linha, valor_da_nota};
@@ -74,6 +74,15 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     ui.add_space(20.0);
 
     if let Some(comparada) = &app.comparacao {
+        if let Some(marcadas @ 1..) = comparada.marcadas {
+            let titulo = match marcadas {
+                1 => "A nota que bateu está marcada como conferida".into(),
+                n => format!("As {n} notas que bateram estão marcadas como conferidas"),
+            };
+            let detalhe = "As que têm diferença ou faltam no Domínio continuam para conferir.";
+            faixa(ui, Icone::Certo, c.destaque, &titulo, detalhe, |_| {});
+            ui.add_space(20.0);
+        }
         linhas(ui, &comparada.linhas, c);
     }
 

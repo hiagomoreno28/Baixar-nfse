@@ -73,6 +73,8 @@ pub struct App {
     pub(crate) escolha_baixada: Option<EscolhaBaixada>,
     pub(crate) comparacao: Option<Comparada>,
     lendo_relatorio: Option<Tarefa<Option<Relatorio>>>,
+    /// Chaves das notas que bateram com o Domínio.
+    marcando: Option<Tarefa<Vec<String>>>,
     trabalhando: Option<Tarefa<()>>,
 }
 
@@ -96,6 +98,8 @@ pub(crate) struct Comparada {
     pub arquivo: String,
     pub tomadas: usize,
     pub linhas: Vec<Linha>,
+    /// Quantas bateram e estão conferidas. `None` enquanto grava.
+    pub marcadas: Option<usize>,
 }
 
 /// Download em andamento, com o que já se sabe de cada etapa.
@@ -252,6 +256,7 @@ impl App {
             escolha_baixada: None,
             comparacao: None,
             lendo_relatorio: None,
+            marcando: None,
             trabalhando: None,
             config,
             servicos,
@@ -785,6 +790,9 @@ impl App {
         if self.visor.mudou_de(&vista) {
             self.notas.clear();
             self.comparacao = None;
+            // O relatório que está sendo lido era da empresa anterior.
+            self.lendo_relatorio = None;
+            self.marcando = None;
         }
         self.lendo_notas = Some(Tarefa::nova(ctx, move || {
             acervo::listar(&principal, &vista.empresa, vista.competencia)
@@ -867,7 +875,15 @@ impl App {
         self.lendo_relatorio.is_some()
     }
 
-    fn comparar(&mut self, arquivo: String, lancamentos: &[Lancamento]) {
+    /// Compara e marca como conferidas as que bateram. Nunca desmarca.
+    fn comparar(&mut self, ctx: &Context, arquivo: String, lancamentos: &[Lancamento]) {
+        let (Some(vista), Some(principal)) = (&self.vista, &self.config.pasta_principal) else {
+            return;
+        };
+        // A pessoa trocou de empresa enquanto o relatório era lido.
+        if !self.visor.e_de(vista) {
+            return;
+        }
         // Todas as tomadas guardadas, mesmo que a pessoa só tenha pedido as prestadas.
         let tomadas: Vec<_> = self
             .notas
@@ -875,11 +891,45 @@ impl App {
             .filter(|g| g.tipo == Tipo::Tomada)
             .map(|g| g.nota.clone())
             .collect();
+        let linhas = dominio::comparar(&tomadas, lancamentos);
+        let bateram: Vec<String> = linhas
+            .iter()
+            .filter_map(|l| l.chave_que_bateu().map(String::from))
+            .collect();
         self.comparacao = Some(Comparada {
             arquivo,
             tomadas: tomadas.len(),
-            linhas: dominio::comparar(&tomadas, lancamentos),
+            linhas,
+            marcadas: None,
         });
+        let (principal, cnpj) = (principal.clone(), vista.empresa.documento.clone());
+        self.marcando = Some(Tarefa::nova(ctx, move || {
+            for chave in &bateram {
+                acervo::marcar_conferida(&principal, &cnpj, chave, true)?;
+            }
+            Ok(bateram)
+        }));
+    }
+
+    fn marcou(&mut self, ctx: &Context, marcadas: Resultado<Vec<String>>) {
+        match marcadas {
+            Ok(chaves) => {
+                for guardada in &mut self.notas {
+                    guardada.conferida |= chaves.contains(&guardada.nota.chave);
+                }
+                if let Some(comparada) = &mut self.comparacao {
+                    comparada.marcadas = Some(chaves.len());
+                }
+                // A leitura em andamento pode ter começado antes das marcações.
+                if self.lendo_notas.is_some() {
+                    self.ler_notas(ctx);
+                }
+            }
+            Err(e) => {
+                self.ler_notas(ctx);
+                self.errou("Não foi possível marcar as notas que bateram", &e);
+            }
+        }
     }
 
     pub(crate) fn exportar(&mut self, ctx: &Context) {
@@ -926,8 +976,11 @@ impl App {
             Some(Err(e)) => self.errou("Não foi possível ler a pasta principal", &e),
             None => {}
         }
+        if let Some(marcadas) = terminou(&mut self.marcando) {
+            self.marcou(ctx, marcadas);
+        }
         match terminou(&mut self.lendo_relatorio) {
-            Some(Ok(Some((arquivo, lancamentos)))) => self.comparar(arquivo, &lancamentos),
+            Some(Ok(Some((arquivo, lancamentos)))) => self.comparar(ctx, arquivo, &lancamentos),
             Some(Err(e)) => self.errou("O relatório não foi lido", &e),
             Some(Ok(None)) | None => {}
         }

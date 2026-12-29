@@ -72,6 +72,15 @@ impl Linha {
         }
     }
 
+    /// Chave da nota que está igual nos dois lados. Cancelada que não foi lançada também está
+    /// certa, mas ninguém a encontrou no relatório.
+    pub fn chave_que_bateu(&self) -> Option<&str> {
+        let bateu = self.comparacao == Comparacao::Confere && self.lancamento.is_some();
+        (self.nota.as_ref())
+            .filter(|_| bateu)
+            .map(|nota| nota.chave.as_str())
+    }
+
     pub fn prestador(&self) -> &str {
         match (&self.nota, &self.lancamento) {
             (Some(nota), _) => &nota.prestador.nome,

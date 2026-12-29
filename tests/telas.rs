@@ -176,6 +176,17 @@ fn da_primeira_vez_ate_a_planilha() {
     p.ate("a planilha abrir", |p| {
         p.servicos.abertos.lock().unwrap().len() == 2
     });
+
+    // Só a 512 bateu. A 513 tem outro valor e continua para conferir.
+    p.ver("A nota que bateu está marcada como conferida");
+    p.clicar("Voltar às notas");
+    p.ver("1 de 12 conferidas");
+    p.clicar("Conferidas");
+    p.ver("Retenções da nota 512");
+    // Continua marcada depois de fechar o programa.
+    let mut p = p.reabrir();
+    p.clicar("Notas");
+    p.ver("1 de 12 conferidas");
 }
 
 #[test]
