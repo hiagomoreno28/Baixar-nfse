@@ -467,10 +467,11 @@ fn preparar_pdf(app: &mut App, ui: &Ui, aberta: usize) {
     let de = Some((nota.chave.clone(), nota.situacao));
     if pdf.de != de {
         let (xml, situacao) = (guardada.xml.clone(), nota.situacao);
+        let maior_lado = ui.input(|i| i.max_texture_side);
         *pdf = Pdf {
             de,
             desenhando: Some(Tarefa::nova(ui.ctx(), move || {
-                imagem::da_nota(&xml, situacao)
+                imagem::da_nota(&xml, situacao, maior_lado)
             })),
             ..Default::default()
         };

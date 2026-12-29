@@ -17,21 +17,26 @@ use crate::modelo::Situacao;
 const ESCALA: f32 = 2.5;
 
 /// Parte do XML guardado, então funciona mesmo que a pessoa tenha salvado só o XML.
-pub fn da_nota(xml: &Path, situacao: Situacao) -> Resultado<ColorImage> {
-    do_pdf(danfse::gerar(&std::fs::read(xml)?, situacao)?)
+/// `maior_lado` é o que a placa de vídeo aceita. Passar dele derruba o programa.
+pub fn da_nota(xml: &Path, situacao: Situacao, maior_lado: usize) -> Resultado<ColorImage> {
+    do_pdf(danfse::gerar(&std::fs::read(xml)?, situacao)?, maior_lado)
 }
 
-fn do_pdf(pdf: Vec<u8>) -> Resultado<ColorImage> {
+fn do_pdf(pdf: Vec<u8>, maior_lado: usize) -> Resultado<ColorImage> {
     let pdf = Pdf::new(pdf).map_err(|_| Erro::PdfNaoGerado)?;
     let pagina = pdf.pages().first().ok_or(Erro::PdfNaoGerado)?;
+    let (largura, altura) = pagina.render_dimensions();
+    // Um pixel a menos, porque o tamanho é arredondado para cima.
+    let cabe = maior_lado.saturating_sub(1) as f32 / largura.max(altura);
+    let escala = ESCALA.min(cabe);
     let desenho = render(
         pagina,
         &RenderCache::new(),
         &InterpreterSettings::default(),
         &RenderSettings::default(),
         &PixmapSettings {
-            x_scale: ESCALA,
-            y_scale: ESCALA,
+            x_scale: escala,
+            y_scale: escala,
             bg_color: WHITE,
         },
     );
@@ -49,10 +54,14 @@ mod testes {
     #[test]
     fn desenha_a_pagina_inteira() {
         let xml = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/exemplos/nota.xml");
-        let imagem = da_nota(&xml, Situacao::Normal).unwrap();
+        let imagem = da_nota(&xml, Situacao::Normal, 8192).unwrap();
         let [largura, altura] = imagem.resolution();
         assert!((1480..1500).contains(&largura) && (2090..2110).contains(&altura));
         let escuros = imagem.pixels().iter().filter(|p| p.r() < 100).count();
         assert!(escuros > 20_000, "a página saiu quase vazia: {escuros}");
+
+        let menor = da_nota(&xml, Situacao::Normal, 2048).unwrap();
+        let [largura, altura] = menor.resolution();
+        assert!(largura < altura && (2000..=2048).contains(&altura));
     }
 }

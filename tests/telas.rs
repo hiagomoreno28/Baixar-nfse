@@ -9,7 +9,7 @@ use baixar_nfse::app::App;
 use baixar_nfse::telas::Tela;
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use ficticio::Ficticio;
 
 struct Pessoa {
@@ -93,7 +93,11 @@ impl Pessoa {
     }
 
     fn clicar(&mut self, nome: &str) {
-        self.ate(nome, |p| p.janela.query_by_label(nome).is_some());
+        // Desativado, o clique se perderia: pode estar esperando outra thread.
+        self.ate(nome, |p| {
+            let achado = p.janela.query_by_label(nome);
+            achado.is_some_and(|no| !no.accesskit_node().is_disabled())
+        });
         self.janela.get_by_label(nome).click();
         self.janela.step();
         self.janela.step();
@@ -154,12 +158,13 @@ fn da_primeira_vez_ate_a_planilha() {
     p.clicar("Todas");
 
     // A 512 é a que traz as contribuições somadas.
-    let nota = "Contábil Amostra S/S, Tomada 512, R$ 1.450,00";
     p.ver("Tomada 5");
-    while p.janela.query_by_label(nota).is_none() {
+    let aberta = "Retenções da nota 512";
+    while p.janela.query_by_label(aberta).is_none() {
         p.clicar("Próxima nota");
     }
-    p.clicar(nota);
+    // A lista rola até a nota aberta.
+    p.clicar("Contábil Amostra S/S, Tomada 512, R$ 1.450,00");
     p.ver("CSLL: R$ 14,50");
     p.ver("O programa separou pelas alíquotas");
 
