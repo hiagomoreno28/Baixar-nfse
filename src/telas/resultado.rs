@@ -24,6 +24,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
         outros_meses,
         filiais,
         falhas,
+        falha_da_procura,
         nao_organizados,
     } = &concluido.fim
     else {
@@ -99,6 +100,23 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     ui.add_space(20.0);
 
     let mut tentar = false;
+    if let Some((ditas, com_nota)) = concluido.faltaram {
+        let titulo = match com_nota {
+            0 => format!("Nenhuma das {ditas} filiais apareceu no Portal"),
+            1 => format!("1 das {ditas} filiais apareceu no Portal"),
+            n => format!("{n} das {ditas} filiais apareceram no Portal"),
+        };
+        let detalhe = "As outras não têm nota até agora. Para tentar pelo CNPJ, use Matriz e \
+                       filiais em Baixar.";
+        faixa(ui, Icone::Alerta, c.texto, &titulo, detalhe, |_| {});
+        ui.add_space(20.0);
+    }
+    if let Some(motivo) = falha_da_procura {
+        let titulo = "A procura de filiais não terminou";
+        let detalhe = format!("{motivo} O próximo download procura de novo.");
+        faixa(ui, Icone::Alerta, c.erro, titulo, &detalhe, |_| {});
+        ui.add_space(20.0);
+    }
     for (empresa, motivo) in falhas {
         let qual = empresa.documento.estabelecimento().unwrap_or_default();
         let titulo = format!("{qual}: a consulta não foi feita");

@@ -76,10 +76,20 @@ impl Documento {
             .collect()
     }
 
+    /// O que matriz e filiais têm em comum. `None` se não for CNPJ.
+    pub fn raiz(&self) -> Option<String> {
+        let puro = self.normalizado();
+        (puro.len() == 14).then(|| puro[..8].to_string())
+    }
+
     /// Outro CNPJ da mesma empresa: matriz e filiais têm os 8 primeiros caracteres iguais.
     pub fn e_outro_estabelecimento_de(&self, outro: &Documento) -> bool {
         let (este, outro) = (self.normalizado(), outro.normalizado());
         este.len() == 14 && outro.len() == 14 && este != outro && este[..8] == outro[..8]
+    }
+
+    pub fn e_matriz(&self) -> bool {
+        self.estabelecimento().as_deref() == Some("Matriz")
     }
 
     /// `Matriz` ou `Filial 0002`, pelo número depois da barra. `None` se não for CNPJ.
@@ -226,6 +236,16 @@ impl Competencia {
         nome
     }
 
+    /// Lê o nome da pasta do mês, como `2026-11`.
+    pub fn da_pasta(nome: &str) -> Option<Self> {
+        let (ano, mes) = nome.split_once('-')?;
+        let lida = Self {
+            ano: ano.parse().ok()?,
+            mes: mes.parse().ok()?,
+        };
+        ((1..=12).contains(&lida.mes) && lida.to_string() == nome).then_some(lida)
+    }
+
     /// `11/2026`.
     pub fn com_barra(self) -> String {
         format!("{:02}/{}", self.mes, self.ano)
@@ -319,6 +339,8 @@ pub struct Nota {
     pub emissao: NaiveDate,
     /// Vem de `dCompet`, não da emissão.
     pub competencia: Competencia,
+    /// `dCompet` inteiro. Há quem lance a nota no Domínio por ele.
+    pub dia_da_competencia: NaiveDate,
     pub prestador: Pessoa,
     pub tomador: Option<Pessoa>,
     pub intermediario: Option<Pessoa>,

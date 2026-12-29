@@ -61,7 +61,10 @@ fn empresa(app: &mut App, ui: &mut Ui) {
         let botao = Botao::novo(botao);
         // Sem empresa, este é o próximo passo.
         let trocar = if principal { botao.principal() } else { botao }.mostrar(ui);
-        (trocar, !principal && Botao::novo("Filiais").mostrar(ui))
+        (
+            trocar,
+            !principal && Botao::novo("Matriz e filiais").mostrar(ui),
+        )
     });
     if trocar {
         app.trocar_empresa(ui.ctx());
@@ -117,6 +120,9 @@ fn escolhas(app: &mut App, ui: &mut Ui) {
         ui.add_space(14.0);
 
         let destino = match (&app.destino, &app.empresa) {
+            (Some(_), _) if app.vai_procurar_filiais() => {
+                "Procura também as filiais no Portal. Cada CNPJ vai para a sua pasta.".into()
+            }
             (Some(_), _) if !app.outros().is_empty() => {
                 "Cada CNPJ vai para a sua pasta, dentro da pasta principal.".into()
             }

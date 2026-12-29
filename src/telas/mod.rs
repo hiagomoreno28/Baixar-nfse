@@ -1,5 +1,6 @@
 //! Uma tela por arquivo. As imagens estão em `docs/telas/`.
 
+pub(crate) mod baixadas;
 mod baixando;
 mod baixar;
 pub(crate) mod certificados;
@@ -64,7 +65,11 @@ pub fn janela(app: &mut App, ui: &mut Ui) {
             let tudo = ui.max_rect();
             let topo = Rect::from_min_size(tudo.min, vec2(tudo.width(), ALTURA_DO_TOPO));
             // A importação e a escolha ficam por cima de tudo e não deixam usar o resto.
-            let livre = app.importacao.is_none() && app.escolha.is_none() && app.filiais.is_none();
+            let livre = app.importacao.is_none()
+                && app.escolha.is_none()
+                && app.filiais.is_none()
+                && app.pergunta.is_none()
+                && app.escolha_baixada.is_none();
             let mut do_topo = ui.new_child(UiBuilder::new().id_salt("topo").max_rect(topo));
             barra(app, &mut do_topo, topo, livre);
 
@@ -75,6 +80,8 @@ pub fn janela(app: &mut App, ui: &mut Ui) {
             certificados::importar(app, ui);
             escolher::mostrar(app, ui);
             filiais::mostrar(app, ui);
+            filiais::perguntar(app, ui);
+            baixadas::mostrar(app, ui);
             bordas(ui, tudo);
         });
 }

@@ -9,7 +9,7 @@ use baixar_nfse::app::App;
 use baixar_nfse::telas::Tela;
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 use ficticio::Ficticio;
 
 struct Pessoa {
@@ -23,7 +23,15 @@ impl Pessoa {
         let pasta = tempfile::tempdir().unwrap();
         let mut servicos = Ficticio::em(pasta.path());
         ajustar(&mut servicos);
-        let servicos = Arc::new(servicos);
+        Self::abrir(Arc::new(servicos), pasta)
+    }
+
+    /// Fecha o programa e abre outra vez, com as mesmas pastas.
+    fn reabrir(self) -> Self {
+        Self::abrir(self.servicos, self._pasta)
+    }
+
+    fn abrir(servicos: Arc<Ficticio>, pasta: tempfile::TempDir) -> Self {
         let do_app = servicos.clone();
         let janela = Harness::builder()
             .with_size(egui::vec2(1200.0, 840.0))
@@ -85,10 +93,23 @@ impl Pessoa {
     }
 
     fn clicar(&mut self, nome: &str) {
-        self.ate(nome, |p| p.janela.query_by_label(nome).is_some());
+        // Desativado, o clique se perderia: pode estar esperando outra thread.
+        self.ate(nome, |p| {
+            let achado = p.janela.query_by_label(nome);
+            achado.is_some_and(|no| !no.accesskit_node().is_disabled())
+        });
         self.janela.get_by_label(nome).click();
         self.janela.step();
         self.janela.step();
+    }
+
+    /// Primeiro download da empresa, com a resposta de quantas filiais ela tem.
+    fn baixar_com_filiais(&mut self, botao: &str, quantas: &str) {
+        self.clicar(botao);
+        self.ver("Quantas filiais a empresa tem?");
+        self.janela.step();
+        self.janela.event(egui::Event::Text(quantas.into()));
+        self.clicar("Continuar");
     }
 
     /// Pela lista de empresas, já aberta.
@@ -112,7 +133,7 @@ impl Pessoa {
 #[test]
 fn da_primeira_vez_ate_a_planilha() {
     let mut p = Pessoa::com_empresa(|_| {});
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "0");
     p.ver("Download concluído");
     // Doze notas: a cada três, uma prestada.
     p.ver("notas de");
@@ -137,12 +158,13 @@ fn da_primeira_vez_ate_a_planilha() {
     p.clicar("Todas");
 
     // A 512 é a que traz as contribuições somadas.
-    let nota = "Contábil Amostra S/S, Tomada 512, R$ 1.450,00";
     p.ver("Tomada 5");
-    while p.janela.query_by_label(nota).is_none() {
+    let aberta = "Retenções da nota 512";
+    while p.janela.query_by_label(aberta).is_none() {
         p.clicar("Próxima nota");
     }
-    p.clicar(nota);
+    // A lista rola até a nota aberta.
+    p.clicar("Contábil Amostra S/S, Tomada 512, R$ 1.450,00");
     p.ver("CSLL: R$ 14,50");
     p.ver("O programa separou pelas alíquotas");
 
@@ -154,13 +176,24 @@ fn da_primeira_vez_ate_a_planilha() {
     p.ate("a planilha abrir", |p| {
         p.servicos.abertos.lock().unwrap().len() == 2
     });
+
+    // Só a 512 bateu. A 513 tem outro valor e continua para conferir.
+    p.ver("A nota que bateu está marcada como conferida");
+    p.clicar("Voltar às notas");
+    p.ver("1 de 12 conferidas");
+    p.clicar("Conferidas");
+    p.ver("Retenções da nota 512");
+    // Continua marcada depois de fechar o programa.
+    let mut p = p.reabrir();
+    p.clicar("Notas");
+    p.ver("1 de 12 conferidas");
 }
 
 #[test]
 fn segunda_consulta_na_mesma_hora_avisa_o_intervalo() {
     let mut p = Pessoa::com_empresa(|s| s.quantas = 1);
     p.clicar("XML");
-    p.clicar("Baixar XML");
+    p.baixar_com_filiais("Baixar XML", "0");
     p.ver("XMLs salvos");
     assert_eq!(contar(&p.servicos.principal(), "pdf"), 0);
     p.clicar("Baixar outra empresa");
@@ -182,19 +215,56 @@ fn filial_tem_a_sua_pasta_e_a_sua_lista() {
         s.quantas = 3;
         s.da_filial = 2;
     });
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "1");
     p.ver("Download concluído");
     let filial = "Padaria Modelo Ltda - 99999001000230";
     assert_eq!(contar(&p.servicos.principal().join(filial), "pdf"), 2);
     p.clicar("Filial 0002, 99.999.001/0002-30, 2, 0, 2");
-    p.ver("Padaria Modelo Ltda, filial 0002, ");
+    p.ver("Estabelecimento: Filial 0002");
     p.ver("0 de 2 conferidas");
+    p.clicar("Estabelecimento: Filial 0002");
+    p.clicar("Matriz, 99.999.001/0001-00");
+    p.ver("Estabelecimento: Matriz");
+    p.ver("0 de 3 conferidas");
+}
+
+#[test]
+fn notas_ja_baixadas_sem_passar_por_baixar() {
+    let mut p = Pessoa::com_empresa(|s| s.quantas = 3);
+    p.baixar_com_filiais("Baixar XML e PDF", "0");
+    p.ver("Download concluído");
+    // Outra empresa, sem certificado neste computador, com um mês só.
+    let outra = "Mercado Antigo - 99999005000100/2025-02/Tomadas";
+    std::fs::create_dir_all(p.servicos.principal().join(outra)).unwrap();
+
+    // Abre de novo: Notas mostra o último download sem escolher nada em Baixar.
+    let mut p = p.reabrir();
+    p.clicar("Notas");
+    p.ver("Empresa: Padaria Modelo Ltda");
+    p.ver("0 de 3 conferidas");
+    p.clicar("Empresa: Padaria Modelo Ltda");
+    p.ver("Padaria Modelo Ltda, 99.999.001/0001-00, Matriz");
+    p.janela.step();
+    p.janela.event(egui::Event::Text("mercado".into()));
+    p.janela.step();
+    p.janela.key_press(egui::Key::Enter);
+    p.ver("Empresa: Mercado Antigo");
+    p.ver("Competência: Fevereiro de 2025");
+    p.ver("Nenhuma nota desta empresa e deste mês");
+
+    // Mês novo na pasta da mesma empresa.
+    let mes = "Mercado Antigo - 99999005000100/2025-03/Tomadas";
+    std::fs::create_dir_all(p.servicos.principal().join(mes)).unwrap();
+    p.clicar("Notas");
+    p.clicar("Competência: Fevereiro de 2025");
+    p.clicar("Março de 2025");
+    p.ver("Competência: Março de 2025");
 }
 
 #[test]
 fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
-    let mut p = Pessoa::com_empresa(|_| {});
-    p.clicar("Filiais");
+    let mut p = Pessoa::com_empresa(|s| s.tem_filial = true);
+    p.clicar("Matriz e filiais");
     p.ver("Matriz, 99.999.001/0001-00");
     p.janela.step();
     p.janela
@@ -207,11 +277,12 @@ fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
     p.janela.step();
     p.janela.event(egui::Event::Text("2".into()));
     p.clicar("Incluir");
-    p.ver("Todos juntos, 2 CNPJs, Escolhido");
+    p.ver("Matriz e filiais, 2 CNPJs, Escolhido");
     p.clicar("Pronto");
     p.ver("Matriz e 1 filial, certificado válido até");
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "3");
     p.ver("Download concluído");
+    p.ver("1 das 3 filiais apareceu no Portal");
     // Doze da matriz e cinco da filial.
     p.ver("Matriz, 99.999.001/0001-00, 12, 4, 8");
     p.ver("Filial 0002, 99.999.001/0002-30, 5, 0, 5");
@@ -227,7 +298,7 @@ fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
         .get_by_label_contains("filial 0002, 99.999.001/0002-30, ")
         .click();
     p.ver("99.999.001/0002-30, certificado válido até");
-    p.clicar("Filiais");
+    p.clicar("Matriz e filiais");
     p.clicar("Retirar filial 0002");
     p.clicar("Pronto");
     p.ver("99.999.001/0001-00, certificado válido até");
@@ -238,9 +309,35 @@ fn matriz_e_filial_juntas_ou_uma_de_cada_vez() {
 }
 
 #[test]
+fn filial_aparece_sem_ninguem_informar() {
+    let mut p = Pessoa::com_empresa(|s| s.tem_filial = true);
+    p.ver("Procura também as filiais no Portal.");
+    p.clicar("Matriz e filiais");
+    p.ver("Matriz e filiais, Procura no Portal, Escolhido");
+    p.clicar("Pronto");
+    p.baixar_com_filiais("Baixar XML e PDF", "duas");
+    p.ver("Digite só o número, como 3.");
+    p.clicar("Não sei");
+    p.ver("Download concluído");
+    p.ver("Matriz, 99.999.001/0001-00, 12, 4, 8");
+    p.ver("Filial 0002, 99.999.001/0002-30, 5, 0, 5");
+
+    // Da segunda vez já conhece a filial e não procura.
+    p.clicar("Baixar outra empresa");
+    p.escolher_a_padaria();
+    p.ver("Matriz e 1 filial, certificado válido até");
+    p.ver("Cada CNPJ vai para a sua pasta, dentro da pasta principal.");
+    // Só a matriz.
+    p.clicar("Matriz e filiais");
+    p.clicar("Matriz, 99.999.001/0001-00, ");
+    p.clicar("Pronto");
+    p.ver("99.999.001/0001-00, certificado válido até");
+}
+
+#[test]
 fn parar_volta_e_continua_depois() {
     let mut p = Pessoa::com_empresa(|s| s.demora = Duration::from_millis(300));
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "0");
     p.clicar("Parar");
     p.ver("Download interrompido");
     assert_eq!(p.tela(), Tela::Baixar);
@@ -251,7 +348,7 @@ fn parar_volta_e_continua_depois() {
 #[test]
 fn quem_esta_em_outra_tela_nao_e_interrompido() {
     let mut p = Pessoa::com_empresa(|s| s.demora = Duration::from_millis(100));
-    p.clicar("Baixar XML e PDF");
+    p.baixar_com_filiais("Baixar XML e PDF", "0");
     p.clicar("Certificados");
     p.ver("Vence em 18 dias");
     p.ate("os PDFs", |p| contar(&p.servicos.principal(), "pdf") == 12);

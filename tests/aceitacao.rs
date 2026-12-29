@@ -26,6 +26,7 @@ fn nota() -> Nota {
         chave: "0".repeat(50),
         numero: "512".into(),
         emissao: dia(2026, 11, 10),
+        dia_da_competencia: dia(2026, 11, 10),
         competencia: Competencia { ano: 2026, mes: 11 },
         prestador: pessoa("Contábil Amostra S/S", "99999006000100"),
         tomador: Some(pessoa("Padaria Modelo Ltda", "99999001000100")),

@@ -36,6 +36,11 @@ pub struct DocumentoBaixado {
 
 /// Permite testar o download sem rede nem certificado.
 pub trait Portal {
+    /// Pausa entre uma consulta e a seguinte.
+    fn intervalo(&self) -> Duration {
+        Duration::from_millis(1500)
+    }
+
     /// Busca um lote a partir do NSU. Lista vazia significa que não há documento novo.
     /// Faz uma tentativa só: quem repete é o `baixador`, que pode ser parado durante a espera.
     fn consultar(&self, cnpj: &Documento, nsu: u64) -> Resultado<Vec<DocumentoBaixado>>;

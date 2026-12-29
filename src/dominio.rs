@@ -72,6 +72,15 @@ impl Linha {
         }
     }
 
+    /// Chave da nota que está igual nos dois lados. Cancelada que não foi lançada também está
+    /// certa, mas ninguém a encontrou no relatório.
+    pub fn chave_que_bateu(&self) -> Option<&str> {
+        let bateu = self.comparacao == Comparacao::Confere && self.lancamento.is_some();
+        (self.nota.as_ref())
+            .filter(|_| bateu)
+            .map(|nota| nota.chave.as_str())
+    }
+
     pub fn prestador(&self) -> &str {
         match (&self.nota, &self.lancamento) {
             (Some(nota), _) => &nota.prestador.nome,
@@ -427,6 +436,16 @@ fn mesmo_valor(nota: &Nota, lancamento: &Lancamento) -> bool {
     (valor_da_nota(nota).0.0 - lancamento.valor.0).abs() <= 1
 }
 
+/// O lançamento pode estar pela emissão ou pela competência: vale a data mais próxima.
+/// Zero também se o relatório não traz a data.
+pub fn dias_de_diferenca(nota: &Nota, lancamento: &Lancamento) -> u64 {
+    let Some(data) = lancamento.data else {
+        return 0;
+    };
+    let ate = |dia: NaiveDate| (dia - data).num_days().unsigned_abs();
+    ate(nota.emissao).min(ate(nota.dia_da_competencia))
+}
+
 fn situacao(nota: &Nota, lancamento: Option<&Lancamento>) -> Comparacao {
     match (nota.situacao, lancamento) {
         (Situacao::Normal, None) => Comparacao::FaltaNoDominio,
@@ -434,9 +453,7 @@ fn situacao(nota: &Nota, lancamento: Option<&Lancamento>) -> Comparacao {
         (_, None) => Comparacao::Confere,
         (Situacao::Cancelada | Situacao::Substituida, Some(_)) => Comparacao::CanceladaNoPortal,
         (Situacao::Normal, Some(l)) if !mesmo_valor(nota, l) => Comparacao::ValorDiferente,
-        (Situacao::Normal, Some(l)) if l.data.is_some_and(|d| d != nota.emissao) => {
-            Comparacao::DataDiferente
-        }
+        (Situacao::Normal, Some(l)) if dias_de_diferenca(nota, l) > 0 => Comparacao::DataDiferente,
         (Situacao::Normal, Some(_)) => Comparacao::Confere,
     }
 }
@@ -455,6 +472,7 @@ pub fn exportar_planilha(linhas: &[Linha], destino: &Path) -> Resultado<()> {
             ("Nota", 16.0),
             ("Prestador", 44.0),
             ("Emissão no Portal", 18.0),
+            ("Competência no Portal", 21.0),
             ("Data no Domínio", 18.0),
             ("Valor no Portal (R$)", 20.0),
             ("Valor no Domínio (R$)", 20.0),
@@ -471,22 +489,23 @@ pub fn exportar_planilha(linhas: &[Linha], destino: &Path) -> Resultado<()> {
             if let Some(nota) = &linha.nota {
                 let (do_portal, da_descricao) = valor_da_nota(nota);
                 aba.write_datetime_with_format(i, 2, nota.emissao, &data)?;
-                aba.write_with_format(i, 4, do_portal.0 as f64 / 100.0, &valor)?;
+                aba.write_datetime_with_format(i, 3, nota.dia_da_competencia, &data)?;
+                aba.write_with_format(i, 5, do_portal.0 as f64 / 100.0, &valor)?;
                 if da_descricao {
-                    aba.write(i, 7, "Valor tirado da descrição da nota")?;
+                    aba.write(i, 8, "Valor tirado da descrição da nota")?;
                 }
             }
             if let Some(lancamento) = &linha.lancamento {
                 if let Some(dia) = lancamento.data {
-                    aba.write_datetime_with_format(i, 3, dia, &data)?;
+                    aba.write_datetime_with_format(i, 4, dia, &data)?;
                 }
-                aba.write_with_format(i, 5, lancamento.valor.0 as f64 / 100.0, &valor)?;
+                aba.write_with_format(i, 6, lancamento.valor.0 as f64 / 100.0, &valor)?;
             }
-            aba.write(i, 6, linha.comparacao.texto())?;
+            aba.write(i, 7, linha.comparacao.texto())?;
         }
         aba.set_freeze_panes(1, 0)?;
         if let Ok(ultima @ 1..) = u32::try_from(linhas.len()) {
-            aba.autofilter(0, 0, ultima, 7)?;
+            aba.autofilter(0, 0, ultima, 8)?;
         }
         Ok(())
     };

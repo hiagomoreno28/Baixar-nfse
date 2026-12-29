@@ -7,7 +7,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use baixar_nfse::baixador::{self, Fim, Pedido};
+use baixar_nfse::baixador::{self, Fim, Pedido, Procurar};
 use baixar_nfse::certificado;
 use baixar_nfse::erro::Erro;
 use baixar_nfse::modelo::*;
@@ -56,6 +56,7 @@ fn importa_o_certificado_e_baixa_uma_nota() {
         competencia: Competencia { ano: 2026, mes: 11 },
         notas: FiltroNotas::Tomadas,
         arquivos: Arquivos::Xml,
+        procurar_filiais: Procurar::Nao,
     };
     let (envia, _recebe) = mpsc::channel();
     let fim = baixador::baixar(&portal, &pedido, &[], &envia, &AtomicBool::new(false)).unwrap();

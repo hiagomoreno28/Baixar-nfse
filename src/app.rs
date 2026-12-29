@@ -10,8 +10,8 @@ use std::time::Duration;
 use chrono::Local;
 use eframe::egui::{self, Context};
 
-use crate::acervo::{self, Guardada};
-use crate::baixador::{self, Andamento, Fim, Outro, Pedido};
+use crate::acervo::{self, Baixada, Guardada};
+use crate::baixador::{self, Andamento, Fim, Outro, Pedido, Procurar};
 use crate::certificado::{self, Certificado, Validade};
 use crate::config::{Config, UltimoDownload};
 use crate::dominio::{self, Lancamento, Linha};
@@ -21,7 +21,12 @@ use crate::pastas;
 use crate::servicos::{DoWindows, Servicos};
 use crate::tarefa::{Tarefa, terminou};
 use crate::telas::{
-    self, Tela, certificados::Importacao, escolher::Escolha, filiais::Filiais, notas::Visor,
+    self, Tela,
+    baixadas::EscolhaBaixada,
+    certificados::Importacao,
+    escolher::Escolha,
+    filiais::{Filiais, Pergunta},
+    notas::Visor,
 };
 use crate::tema::{self, Aparencia};
 
@@ -40,6 +45,8 @@ pub struct App {
     pub(crate) escolha: Option<Escolha>,
     /// Janela de matriz e filiais, da empresa escolhida.
     pub(crate) filiais: Option<Filiais>,
+    /// Quantas filiais a empresa tem, antes do primeiro download.
+    pub(crate) pergunta: Option<Pergunta>,
     pub(crate) importacao: Option<Importacao>,
     escolhendo_pasta: Option<Tarefa<Option<PathBuf>>>,
 
@@ -60,8 +67,14 @@ pub struct App {
     pub(crate) notas: Vec<Guardada>,
     lendo_notas: Option<Tarefa<Vec<Guardada>>>,
     pub(crate) visor: Visor,
+    /// Tudo o que há na pasta principal, para escolher na tela Notas.
+    baixadas: Vec<Baixada>,
+    lendo_baixadas: Option<Tarefa<Vec<Baixada>>>,
+    pub(crate) escolha_baixada: Option<EscolhaBaixada>,
     pub(crate) comparacao: Option<Comparada>,
     lendo_relatorio: Option<Tarefa<Option<Relatorio>>>,
+    /// Chaves das notas que bateram com o Domínio.
+    marcando: Option<Tarefa<Vec<String>>>,
     trabalhando: Option<Tarefa<()>>,
 }
 
@@ -85,6 +98,8 @@ pub(crate) struct Comparada {
     pub arquivo: String,
     pub tomadas: usize,
     pub linhas: Vec<Linha>,
+    /// Quantas bateram e estão conferidas. `None` enquanto grava.
+    pub marcadas: Option<usize>,
 }
 
 /// Download em andamento, com o que já se sabe de cada etapa.
@@ -93,8 +108,12 @@ pub(crate) struct Download {
     pub certificado: Certificado,
     /// Outros estabelecimentos pedidos no mesmo download.
     pub outros: Vec<Certificado>,
-    /// Qual está sendo consultado, quando há mais de um.
-    pub consultando: Option<Pessoa>,
+    /// O que está sendo consultado, quando há mais de um.
+    pub consultando: Option<String>,
+    achadas: Vec<Documento>,
+    procurou: bool,
+    /// Quantas a pessoa disse e quantas o Portal tem, se forem menos.
+    faltaram: Option<(u32, usize)>,
     pub conectado: bool,
     /// Quando o Portal pediu para esperar.
     pub espera: Option<Duration>,
@@ -120,6 +139,8 @@ pub(crate) struct Concluido {
     pub pedido: Pedido,
     pub certificado: Certificado,
     pub outros: Vec<Certificado>,
+    /// Filiais que a pessoa disse que a empresa tem e as que têm nota, se forem menos.
+    pub faltaram: Option<(u32, usize)>,
     pub fim: Fim,
 }
 
@@ -132,7 +153,24 @@ impl Download {
         while let Ok(novidade) = self.andamento.try_recv() {
             self.espera = None;
             match novidade {
-                Andamento::Consultando(empresa) => self.consultando = Some(empresa),
+                Andamento::Consultando(empresa) => {
+                    let qual = empresa.documento.estabelecimento().unwrap_or_default();
+                    self.consultando = Some(format!("Consultando: {}", qual.to_lowercase()));
+                }
+                Andamento::ProcurandoFilial(cnpj) => {
+                    let qual = cnpj.estabelecimento().unwrap_or_default();
+                    let achadas = match self.achadas.len() {
+                        0 => String::new(),
+                        1 => ", 1 achada".into(),
+                        n => format!(", {n} achadas"),
+                    };
+                    self.consultando = Some(format!(
+                        "Procurando filiais no Portal: {}{achadas}",
+                        qual.to_lowercase()
+                    ));
+                }
+                Andamento::FilialAchada(cnpj) => self.achadas.push(cnpj),
+                Andamento::ProcuraConcluida => self.procurou = true,
                 Andamento::Conectado => self.conectado = true,
                 Andamento::Aguardando { espera } => self.espera = Some(espera),
                 Andamento::NotasBaixadas {
@@ -196,6 +234,7 @@ impl App {
             lendo_certificados: None,
             escolha: None,
             filiais: None,
+            pergunta: None,
             importacao: None,
             escolhendo_pasta: None,
             empresa: None,
@@ -212,8 +251,12 @@ impl App {
             notas: Vec::new(),
             lendo_notas: None,
             visor: Visor::default(),
+            baixadas: Vec::new(),
+            lendo_baixadas: None,
+            escolha_baixada: None,
             comparacao: None,
             lendo_relatorio: None,
+            marcando: None,
             trabalhando: None,
             config,
             servicos,
@@ -238,7 +281,10 @@ impl App {
             tela
         };
         match self.tela {
-            Tela::Notas => self.ler_notas(ctx),
+            Tela::Notas => {
+                self.ler_notas(ctx);
+                self.ler_baixadas(ctx);
+            }
             Tela::Certificados | Tela::Configuracao => self.ler_certificados(ctx),
             _ => {}
         }
@@ -261,7 +307,7 @@ impl App {
     }
 
     pub(crate) fn lendo_notas(&self) -> bool {
-        self.lendo_notas.is_some()
+        self.lendo_notas.is_some() || (self.vista.is_none() && self.lendo_baixadas.is_some())
     }
 
     fn errou(&mut self, titulo: &str, erro: &Erro) {
@@ -319,8 +365,7 @@ impl App {
         self.empresa = Some(certificado);
         // Escolher a empresa pela matriz já inclui as filiais.
         let todas = self.da_mesma_empresa();
-        self.juntas = todas.len() > 1
-            && self.empresa.as_ref().map(|c| &c.cnpj) == todas.first().map(|c| &c.cnpj);
+        self.juntas = self.empresa.as_ref().map(|c| &c.cnpj) == todas.first().map(|c| &c.cnpj);
         self.nova_escolha();
         self.mudou_a_escolha(ctx);
     }
@@ -358,6 +403,14 @@ impl App {
         let mut lista = self.da_mesma_empresa();
         lista.retain(|c| c.cnpj != atual.cnpj);
         lista
+    }
+
+    /// O próximo download também procura filiais que o programa ainda não conhece.
+    pub(crate) fn vai_procurar_filiais(&self) -> bool {
+        let hoje = Local::now().date_naive();
+        self.juntas
+            && (self.empresa.as_ref())
+                .is_some_and(|c| self.config.falta_procurar_filiais(&c.cnpj, hoje))
     }
 
     /// Todos os estabelecimentos no mesmo download.
@@ -423,6 +476,32 @@ impl App {
     }
 
     pub(crate) fn baixar(&mut self, ctx: &Context) {
+        let Some(cnpj) = self.empresa.as_ref().map(|c| &c.cnpj) else {
+            return;
+        };
+        if !self.vai_procurar_filiais() {
+            self.baixar_procurando(ctx, Procurar::Nao);
+        } else if self.config.falta_perguntar(cnpj) {
+            self.pergunta = Some(Pergunta::default());
+        } else {
+            let quantas = self.config.quantas_filiais(cnpj);
+            self.baixar_procurando(ctx, quantas.map_or(Procurar::Todas, Procurar::Quantas));
+        }
+    }
+
+    /// `None` se a pessoa não sabe quantas são.
+    pub(crate) fn respondeu_quantas(&mut self, ctx: &Context, quantas: Option<u32>) {
+        self.pergunta = None;
+        if let (Some(quantas), Some(raiz)) =
+            (quantas, self.empresa.as_ref().and_then(|c| c.cnpj.raiz()))
+        {
+            self.config.quantas_filiais.insert(raiz, quantas);
+            self.salvar_config();
+        }
+        self.baixar_procurando(ctx, quantas.map_or(Procurar::Todas, Procurar::Quantas));
+    }
+
+    fn baixar_procurando(&mut self, ctx: &Context, procurar_filiais: Procurar) {
         let (Some(certificado), Some(empresa), Some(principal)) = (
             self.empresa.clone(),
             self.pessoa(),
@@ -436,6 +515,7 @@ impl App {
             competencia: self.competencia,
             notas: self.filtro,
             arquivos: self.arquivos,
+            procurar_filiais,
         };
         self.iniciar(ctx, pedido, certificado, self.outros());
     }
@@ -490,6 +570,9 @@ impl App {
             certificado,
             outros,
             consultando: None,
+            achadas: Vec::new(),
+            procurou: false,
+            faltaram: None,
             conectado: false,
             espera: None,
             baixadas: None,
@@ -512,9 +595,10 @@ impl App {
     }
 
     fn terminou_o_download(&mut self, fim: Resultado<Fim>) {
-        let Some(download) = self.download.take() else {
+        let Some(mut download) = self.download.take() else {
             return;
         };
+        self.guardar_procura(&mut download);
         self.etapa = match fim {
             Ok(Fim::Parado) => {
                 self.aviso = Some(Aviso {
@@ -534,6 +618,7 @@ impl App {
                     chaves_sem_pdf,
                     filiais,
                     falhas,
+                    falha_da_procura,
                     nao_organizados,
                     ..
                 } = &fim
@@ -552,7 +637,10 @@ impl App {
                     for f in filiais.iter().rev() {
                         anotar(&f.empresa, f.notas.len(), f.chaves_sem_pdf.len());
                     }
-                    let avisos = chaves_sem_pdf.len() + falhas.len() + nao_organizados;
+                    let avisos = chaves_sem_pdf.len()
+                        + falhas.len()
+                        + usize::from(falha_da_procura.is_some())
+                        + nao_organizados;
                     anotar(&download.pedido.empresa, notas.len(), avisos);
                     self.salvar_config();
                     Tela::Resultado
@@ -563,6 +651,7 @@ impl App {
                     pedido: download.pedido,
                     certificado: download.certificado,
                     outros: download.outros,
+                    faltaram: download.faltaram,
                     fim,
                 });
                 etapa
@@ -574,12 +663,122 @@ impl App {
         }
     }
 
+    /// Mesmo se o download parou no meio, as filiais achadas ficam para o próximo.
+    fn guardar_procura(&mut self, download: &mut Download) {
+        if download.achadas.is_empty() && !download.procurou {
+            return;
+        }
+        for cnpj in std::mem::take(&mut download.achadas) {
+            self.config.filiais.insert(cnpj.normalizado());
+            download.outros.push(download.certificado.da_filial(cnpj));
+        }
+        if download.procurou {
+            let cnpj = &download.certificado.cnpj;
+            let quantas = match download.pedido.procurar_filiais {
+                Procurar::Quantas(quantas) => Some(quantas),
+                Procurar::Nao | Procurar::Todas => None,
+            };
+            let hoje = Local::now().date_naive();
+            self.config.procurou_filiais(cnpj, hoje);
+            let filiais = download.outros.iter().chain([&download.certificado]);
+            let com_nota = filiais.filter(|c| !c.cnpj.e_matriz()).count();
+            download.faltaram = quantas
+                .filter(|quantas| *quantas as usize > com_nota)
+                .map(|quantas| (quantas, com_nota));
+            download.pedido.procurar_filiais = Procurar::Nao;
+        }
+        self.salvar_config();
+    }
+
     // ---- notas baixadas
 
     /// Mostra uma empresa e um mês que já foram baixados.
     pub(crate) fn ver_notas(&mut self, ctx: &Context, vista: Vista) {
         self.vista = Some(vista);
         self.ir_para(ctx, Tela::Notas);
+    }
+
+    fn ler_baixadas(&mut self, ctx: &Context) {
+        if let Some(principal) = self.config.pasta_principal.clone() {
+            self.lendo_baixadas = Some(Tarefa::nova(ctx, move || acervo::baixadas(&principal)));
+        }
+    }
+
+    pub(crate) fn tem_baixadas(&self) -> bool {
+        !self.baixadas.is_empty()
+    }
+
+    /// Em ordem alfabética, com a matriz antes das filiais. O nome é o do certificado, quando
+    /// a empresa tem um neste computador.
+    pub(crate) fn baixadas_com_nome(&self) -> Vec<Baixada> {
+        let certificados = self.certificados.as_deref().unwrap_or_default();
+        let mut lista = self.baixadas.clone();
+        for Baixada { empresa, .. } in &mut lista {
+            let cnpj = &empresa.documento;
+            let dela = certificados.iter().find(|c| {
+                c.cnpj.normalizado() == cnpj.normalizado()
+                    || c.cnpj.e_outro_estabelecimento_de(cnpj)
+            });
+            if let Some(certificado) = dela {
+                empresa.nome.clone_from(&certificado.empresa);
+            }
+        }
+        lista.sort_by_cached_key(|b| {
+            let Pessoa { documento, nome } = &b.empresa;
+            (certificado::simplificar(nome), documento.normalizado())
+        });
+        lista
+    }
+
+    /// Matriz e filiais que têm nota baixada.
+    pub(crate) fn baixadas_da_empresa(&self, cnpj: &Documento) -> Vec<Baixada> {
+        let mut lista = self.baixadas_com_nome();
+        lista.retain(|b| {
+            let outro = &b.empresa.documento;
+            outro.normalizado() == cnpj.normalizado() || outro.e_outro_estabelecimento_de(cnpj)
+        });
+        lista.sort_by_key(|b| b.empresa.documento.normalizado());
+        lista
+    }
+
+    /// Sem mês, continua no que está na tela. Se a empresa não tem esse, abre o mais recente.
+    pub(crate) fn olhar(&mut self, ctx: &Context, baixada: &Baixada, mes: Option<Competencia>) {
+        let atual = self.vista.as_ref().map(|v| v.competencia);
+        let mes = mes
+            .or(atual.filter(|mes| baixada.meses.contains(mes)))
+            .or(baixada.meses.first().copied());
+        if let Some(competencia) = mes {
+            let empresa = baixada.empresa.clone();
+            self.ver_notas(
+                ctx,
+                Vista {
+                    empresa,
+                    competencia,
+                },
+            );
+        }
+    }
+
+    /// Quem abre o programa e vai direto a Notas vê o último download.
+    fn abrir_a_ultima(&mut self, ctx: &Context) {
+        if self.vista.is_some() || self.tela != Tela::Notas {
+            return;
+        }
+        let ultima = self.config.ultimos.iter().find_map(|u| {
+            let cnpj = |b: &&Baixada| b.empresa.documento.normalizado() == u.cnpj;
+            let baixada = self.baixadas.iter().find(cnpj)?;
+            (baixada.meses.contains(&u.competencia)).then(|| Vista {
+                empresa: Pessoa {
+                    nome: u.empresa.clone(),
+                    ..baixada.empresa.clone()
+                },
+                competencia: u.competencia,
+            })
+        });
+        if ultima.is_some() {
+            self.vista = ultima;
+            self.ler_notas(ctx);
+        }
     }
 
     fn ler_notas(&mut self, ctx: &Context) {
@@ -591,6 +790,9 @@ impl App {
         if self.visor.mudou_de(&vista) {
             self.notas.clear();
             self.comparacao = None;
+            // O relatório que está sendo lido era da empresa anterior.
+            self.lendo_relatorio = None;
+            self.marcando = None;
         }
         self.lendo_notas = Some(Tarefa::nova(ctx, move || {
             acervo::listar(&principal, &vista.empresa, vista.competencia)
@@ -673,7 +875,15 @@ impl App {
         self.lendo_relatorio.is_some()
     }
 
-    fn comparar(&mut self, arquivo: String, lancamentos: &[Lancamento]) {
+    /// Compara e marca como conferidas as que bateram. Nunca desmarca.
+    fn comparar(&mut self, ctx: &Context, arquivo: String, lancamentos: &[Lancamento]) {
+        let (Some(vista), Some(principal)) = (&self.vista, &self.config.pasta_principal) else {
+            return;
+        };
+        // A pessoa trocou de empresa enquanto o relatório era lido.
+        if !self.visor.e_de(vista) {
+            return;
+        }
         // Todas as tomadas guardadas, mesmo que a pessoa só tenha pedido as prestadas.
         let tomadas: Vec<_> = self
             .notas
@@ -681,11 +891,45 @@ impl App {
             .filter(|g| g.tipo == Tipo::Tomada)
             .map(|g| g.nota.clone())
             .collect();
+        let linhas = dominio::comparar(&tomadas, lancamentos);
+        let bateram: Vec<String> = linhas
+            .iter()
+            .filter_map(|l| l.chave_que_bateu().map(String::from))
+            .collect();
         self.comparacao = Some(Comparada {
             arquivo,
             tomadas: tomadas.len(),
-            linhas: dominio::comparar(&tomadas, lancamentos),
+            linhas,
+            marcadas: None,
         });
+        let (principal, cnpj) = (principal.clone(), vista.empresa.documento.clone());
+        self.marcando = Some(Tarefa::nova(ctx, move || {
+            for chave in &bateram {
+                acervo::marcar_conferida(&principal, &cnpj, chave, true)?;
+            }
+            Ok(bateram)
+        }));
+    }
+
+    fn marcou(&mut self, ctx: &Context, marcadas: Resultado<Vec<String>>) {
+        match marcadas {
+            Ok(chaves) => {
+                for guardada in &mut self.notas {
+                    guardada.conferida |= chaves.contains(&guardada.nota.chave);
+                }
+                if let Some(comparada) = &mut self.comparacao {
+                    comparada.marcadas = Some(chaves.len());
+                }
+                // A leitura em andamento pode ter começado antes das marcações.
+                if self.lendo_notas.is_some() {
+                    self.ler_notas(ctx);
+                }
+            }
+            Err(e) => {
+                self.ler_notas(ctx);
+                self.errou("Não foi possível marcar as notas que bateram", &e);
+            }
+        }
     }
 
     pub(crate) fn exportar(&mut self, ctx: &Context) {
@@ -724,8 +968,19 @@ impl App {
             Some(Err(e)) => self.errou("Não foi possível ler as notas baixadas", &e),
             None => {}
         }
+        match terminou(&mut self.lendo_baixadas) {
+            Some(Ok(baixadas)) => {
+                self.baixadas = baixadas;
+                self.abrir_a_ultima(ctx);
+            }
+            Some(Err(e)) => self.errou("Não foi possível ler a pasta principal", &e),
+            None => {}
+        }
+        if let Some(marcadas) = terminou(&mut self.marcando) {
+            self.marcou(ctx, marcadas);
+        }
         match terminou(&mut self.lendo_relatorio) {
-            Some(Ok(Some((arquivo, lancamentos)))) => self.comparar(arquivo, &lancamentos),
+            Some(Ok(Some((arquivo, lancamentos)))) => self.comparar(ctx, arquivo, &lancamentos),
             Some(Err(e)) => self.errou("O relatório não foi lido", &e),
             Some(Ok(None)) | None => {}
         }
@@ -749,6 +1004,8 @@ impl App {
         self.notas.clear();
         self.comparacao = None;
         self.visor = Visor::default();
+        self.baixadas.clear();
+        self.vista = None;
         self.mudou_a_escolha(ctx);
     }
 }

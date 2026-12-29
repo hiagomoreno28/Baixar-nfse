@@ -135,10 +135,7 @@ fn etapas(ui: &mut Ui, download: &Download, com_pdf: bool) {
         None => "Procurando notas novas".into(),
     };
     let baixadas = match &download.consultando {
-        Some(empresa) if !baixou => {
-            let qual = empresa.documento.estabelecimento().unwrap_or_default();
-            format!("{baixadas}. Consultando: {}", qual.to_lowercase())
-        }
+        Some(qual) if !baixou => format!("{baixadas}. {qual}"),
         _ => baixadas,
     };
     let guardados = download.guardados.map_or("Aguardando".into(), |g| {

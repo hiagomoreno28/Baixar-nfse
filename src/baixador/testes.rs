@@ -18,6 +18,10 @@ struct PortalFalso {
 }
 
 impl Portal for PortalFalso {
+    fn intervalo(&self) -> Duration {
+        Duration::ZERO
+    }
+
     fn consultar(&self, _: &Documento, nsu: u64) -> Resultado<Vec<DocumentoBaixado>> {
         self.consultas.set(self.consultas.get() + 1);
         if self.falhas.get() > 0 {
@@ -77,6 +81,7 @@ impl Cenario {
                 competencia: NOVEMBRO,
                 notas: FiltroNotas::Ambas,
                 arquivos: Arquivos::XmlEPdf,
+                procurar_filiais: Procurar::Nao,
             },
             principal,
             portal: PortalFalso {
@@ -101,7 +106,6 @@ impl Cenario {
                 }
                 Ok(format!("{situacao:?}").into_bytes())
             },
-            entre_consultas: Duration::ZERO,
             espera: Duration::ZERO,
         };
         let (envia, _recebe) = mpsc::channel();
@@ -268,6 +272,10 @@ fn queda_no_meio_nao_perde_nem_duplica() {
     // O primeiro lote passa; depois o Portal cai até esgotar as tentativas.
     struct Cai<'a>(&'a PortalFalso);
     impl Portal for Cai<'_> {
+        fn intervalo(&self) -> Duration {
+            Duration::ZERO
+        }
+
         fn consultar(&self, cnpj: &Documento, nsu: u64) -> Resultado<Vec<DocumentoBaixado>> {
             if nsu > 2 {
                 return Err(Erro::PortalForaDoAr);
@@ -277,7 +285,6 @@ fn queda_no_meio_nao_perde_nem_duplica() {
     }
     let meios = Meios {
         gerar_pdf: &|_, _| Ok(vec![]),
-        entre_consultas: Duration::ZERO,
         espera: Duration::ZERO,
     };
     let (envia, _recebe) = mpsc::channel();
@@ -468,6 +475,10 @@ fn a_filial(portal: impl Portal + 'static) -> Outro {
 struct Recusa;
 
 impl Portal for Recusa {
+    fn intervalo(&self) -> Duration {
+        Duration::ZERO
+    }
+
     fn consultar(&self, _: &Documento, _: u64) -> Resultado<Vec<DocumentoBaixado>> {
         Err(Erro::SemProcuracao)
     }
@@ -514,6 +525,95 @@ fn filial_recusada_nao_impede_a_matriz() {
     assert_eq!(falhas[0].0.documento.0, FILIAL);
     assert_eq!(falhas[0].1, Erro::SemProcuracao.to_string());
     assert_eq!(c.arquivos("2026-11").len(), 2);
+}
+
+/// Só tem notas da matriz e das filiais 0003 e 0017. Recusa os números de `recusadas`.
+struct ComFiliais {
+    recusadas: std::ops::Range<u32>,
+}
+
+impl Portal for ComFiliais {
+    fn intervalo(&self) -> Duration {
+        Duration::ZERO
+    }
+
+    fn consultar(&self, cnpj: &Documento, nsu: u64) -> Resultado<Vec<DocumentoBaixado>> {
+        let ordem: u32 = cnpj.0[8..12].parse().unwrap();
+        if self.recusadas.contains(&ordem) && cnpj.0 != "99999001000100" {
+            return Err(Erro::Portal {
+                codigo: "E9999".into(),
+                mensagem: "não existe".into(),
+            });
+        }
+        if nsu > 1 || !matches!(ordem, 1 | 3 | 17) || cnpj.0 == "99999001000159" {
+            return Ok(vec![]);
+        }
+        let mut documento = nota(1, ordem, "2026-11-30");
+        let xml = String::from_utf8(documento.xml).unwrap();
+        documento.xml = xml.replace("99999001000100", &cnpj.0).into_bytes();
+        Ok(vec![documento])
+    }
+}
+
+fn procurar(
+    quais: Procurar,
+    recusadas: std::ops::Range<u32>,
+) -> (Vec<String>, Option<String>, bool) {
+    let mut c = Cenario::novo(vec![]);
+    c.pedido.procurar_filiais = quais;
+    let meios = Meios {
+        gerar_pdf: &|_, _| Ok(vec![]),
+        espera: Duration::ZERO,
+    };
+    let portal = ComFiliais { recusadas };
+    let (envia, recebe) = mpsc::channel();
+    let fim = baixar_com(&meios, &portal, &c.pedido, &[], &envia, &c.parar).unwrap();
+    let Fim::Concluido {
+        notas,
+        filiais,
+        falha_da_procura,
+        ..
+    } = fim
+    else {
+        panic!("não concluiu");
+    };
+    assert_eq!(notas.len(), 1);
+    let achadas = filiais
+        .iter()
+        .inspect(|f| assert_eq!(f.notas.len(), 1))
+        .filter_map(|f| f.empresa.documento.estabelecimento())
+        .collect();
+    let terminou = recebe.try_iter().any(|a| a == Andamento::ProcuraConcluida);
+    (achadas, falha_da_procura, terminou)
+}
+
+#[test]
+fn acha_as_filiais_sem_ninguem_informar() {
+    let esperadas = vec!["Filial 0003".to_string(), "Filial 0017".into()];
+    assert_eq!(
+        procurar(Procurar::Todas, 0..0),
+        (esperadas.clone(), None, true)
+    );
+    // Número que o Portal recusa não encerra a procura.
+    assert_eq!(procurar(Procurar::Todas, 4..9), (esperadas, None, true));
+}
+
+#[test]
+fn procura_para_quando_acha_as_que_a_pessoa_disse() {
+    let com = |quantas| procurar(Procurar::Quantas(quantas), 0..0).0;
+    assert!(com(0).is_empty());
+    // A 0017 fica de fora: depois da 0003 não pergunta mais nada.
+    assert_eq!(com(1), ["Filial 0003"]);
+    assert_eq!(com(2), ["Filial 0003", "Filial 0017"]);
+    // Disse mais do que o Portal tem: desiste como quem não sabe.
+    assert_eq!(com(5), ["Filial 0003", "Filial 0017"]);
+}
+
+#[test]
+fn procura_toda_recusada_avisa_e_fica_para_depois() {
+    let (achadas, falha, terminou) = procurar(Procurar::Todas, 1..9999);
+    assert!(achadas.is_empty() && !terminou);
+    assert!(falha.is_some_and(|motivo| motivo.contains("E9999")));
 }
 
 #[test]

@@ -35,6 +35,24 @@ pub fn pasta_da_empresa(principal: &Path, empresa: &Pessoa) -> Resultado<PathBuf
     }))
 }
 
+/// O contrário de `pasta_da_empresa`: de quem é a pasta com esse nome.
+pub fn empresa_da_pasta(pasta: &str) -> Option<Pessoa> {
+    let (nome, documento) = pasta.rsplit_once(" - ").unwrap_or(("", pasta));
+    let documento = Documento(documento.into());
+    let puro = documento.normalizado();
+    let e_documento = matches!(puro.len(), 11 | 14) && puro == documento.0;
+    // Os dígitos verificadores são números mesmo no CNPJ com letras.
+    if !e_documento || !puro.ends_with(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    let nome = if nome.is_empty() {
+        documento.formatado()
+    } else {
+        nome.into()
+    };
+    Some(Pessoa { documento, nome })
+}
+
 pub fn pasta_da_nota(empresa: &Path, competencia: Competencia, tipo: Tipo) -> PathBuf {
     empresa.join(competencia.to_string()).join(match tipo {
         Tipo::Prestada => "Prestadas",

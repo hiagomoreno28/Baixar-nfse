@@ -61,11 +61,15 @@ impl Certificado {
 
     /// Busca por qualquer parte do nome, sem diferenciar acento, ou do CNPJ, com ou sem pontos.
     pub fn combina_com(&self, busca: &str) -> bool {
-        let busca = simplificar(busca.trim());
-        let no_cnpj = Documento(busca.clone()).normalizado();
-        simplificar(&self.empresa).contains(&busca)
-            || (!no_cnpj.is_empty() && self.cnpj.normalizado().contains(&no_cnpj))
+        combina(&self.empresa, &self.cnpj, busca)
     }
+}
+
+pub(crate) fn combina(nome: &str, cnpj: &Documento, busca: &str) -> bool {
+    let busca = simplificar(busca.trim());
+    let no_cnpj = Documento(busca.clone()).normalizado();
+    simplificar(nome).contains(&busca)
+        || (!no_cnpj.is_empty() && cnpj.normalizado().contains(&no_cnpj))
 }
 
 /// Junta as filiais cadastradas aos certificados, em ordem. A filial que tem certificado
@@ -103,7 +107,7 @@ pub fn ordenar(lista: &mut [Certificado]) {
 }
 
 /// Em minúsculas e sem acento.
-fn simplificar(texto: &str) -> String {
+pub(crate) fn simplificar(texto: &str) -> String {
     texto.to_lowercase().chars().map(sem_acento).collect()
 }
 

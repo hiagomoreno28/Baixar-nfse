@@ -53,11 +53,12 @@ As imagens das telas estão em [docs/telas](telas).
 | Importar certificado | Escolhe o .pfx e digita a senha | Mostra a empresa, instala no Windows e descarta a senha |
 | Baixar notas | Escolhe empresa, competência, prestadas ou tomadas, e XML, PDF ou os dois | Mostra a pasta de destino e os últimos downloads |
 | Escolher empresa | Busca e seleciona na lista | Mostra os certificados válidos em ordem alfabética e lê empresa e CNPJ deles |
-| Matriz e filiais | Inclui filial pelo número ou pelo CNPJ e escolhe todos juntos ou um só | Confere o CNPJ, guarda a filial e consulta um CNPJ depois do outro |
+| Matriz e filiais | Escolhe matriz e filiais juntas ou um CNPJ só, e pode incluir uma filial que não apareceu | Procura as filiais no Portal, guarda as que têm nota e consulta um CNPJ depois do outro |
+| Quantas filiais | Responde no primeiro download da empresa, ou diz que não sabe | Usa o número para encerrar a procura mais cedo |
 | Baixando | Acompanha ou para | Mostra as etapas e quantos PDFs já saíram |
 | Resultado | Abre a pasta, refaz os PDFs que falharam ou segue para a conferência | Lista as notas, com as que têm problema primeiro |
 | Nenhuma nota nova | Vê as notas já baixadas ou troca de empresa | Informa a hora em que o Portal libera nova consulta |
-| Notas baixadas | Passa de nota em nota, vê o PDF e marca como conferida | Filtra as que faltam conferir e guarda as marcações |
+| Notas baixadas | Escolhe empresa, filial e mês, passa de nota em nota, vê o PDF e marca como conferida | Mostra só o que já foi baixado, abre no último download, filtra as que faltam conferir e guarda as marcações |
 | Comparar com o Domínio | Escolhe o relatório de entradas exportado do Domínio | Separa o que falta, o que tem diferença, o que só existe no Domínio e o que confere |
 
 A lista de escolha é do próprio programa e lê os certificados do Windows.
@@ -104,6 +105,8 @@ Pasta principal
 - A competência vem do campo `dCompet` do XML, não da data de emissão.
 - Prestada ou tomada depende da posição do CNPJ da empresa na nota. Nota em que ela é só intermediária vai para uma pasta Intermediadas.
 - O Portal só entrega as notas do CNPJ consultado. No primeiro uso real, a consulta da matriz não trouxe nenhuma nota de filial, então cada filial tem a própria consulta, com o certificado da empresa. A pessoa pode baixar todos os estabelecimentos no mesmo download; o que o Portal recusar aparece no resultado e não impede os outros.
+- A API não informa quais filiais existem. Ao baixar matriz e filiais, o programa pergunta pelos números a partir do 0001 e para depois de 15 seguidos sem nota. Guarda as que achou e só procura de novo depois de 30 dias.
+- No primeiro download da empresa, o programa pergunta quantas filiais ela tem. Com o número, a procura para assim que achar todas e não se repete. Quem não sabe responde “Não sei”.
 - Matriz e filiais têm pastas separadas, uma por CNPJ, mesmo se as notas vierem na mesma consulta. Vale o CNPJ que está na nota: se o prestador emitiu para o CNPJ da matriz, ela fica na matriz. Na nota entre matriz e filial, cada uma fica com a sua cópia.
 - Se dois arquivos ficarem com o mesmo nome, o final da chave de acesso entra no nome.
 - Baixar de novo não duplica: a chave de acesso identifica a nota.
@@ -190,6 +193,7 @@ O PDF é montado a partir do XML, então o programa sempre baixa o XML, mesmo qu
 - **PDF:** a pasta da nota recebe só o PDF. O XML fica numa pasta de controle do programa, dentro da pasta principal.
 - **XML:** a pasta recebe só o XML. O PDF pode ser gerado depois, sem consultar o Portal de novo.
 - Na tela Notas baixadas, o PDF aparece mesmo que a pessoa tenha salvado só o XML.
+- A escolha de empresa, filial e mês em Notas baixadas lê as pastas da pasta principal. Não consulta o Portal, e a empresa aparece mesmo sem certificado no computador.
 
 ## Conferência com o Domínio
 
@@ -198,8 +202,10 @@ A regra é a mesma do script de conferência que já existe: junta as notas do P
 - O relatório de Acompanhamento de Entradas não traz CNPJ nem ISS. A comparação é por número e nome do prestador, e confere valor e data.
 - Número no formato ano mais sequencial (2026000000041) equivale a 41.
 - Diferença de 1 centavo é arredondamento. Data com 1 dia de diferença merece aviso, não erro.
+- A nota pode ter sido lançada pela data de emissão ou pela de competência. Qualquer uma das duas confere.
 - Nota cancelada no Portal e lançada no Domínio aparece como diferença.
 - Nota só no Domínio pode ser de prefeitura que ainda não envia ao Portal Nacional.
+- A nota que está igual nos dois lados, com número, valor e data, é marcada como conferida sozinha. As outras continuam para conferir, e a comparação nunca desmarca nenhuma.
 - O resultado pode ser exportado em planilha.
 
 ## Erros

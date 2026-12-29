@@ -2,6 +2,7 @@
 //! consultado, então cada filial tem a própria consulta, com o certificado da empresa.
 //! Imagem: `11-filiais.png`.
 
+use chrono::Local;
 use eframe::egui::{
     Align, Color32, Id, Key, Layout, Margin, Modal, ScrollArea, TextEdit, Ui, vec2,
 };
@@ -31,8 +32,17 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
     }
     let da_empresa = app.da_mesma_empresa();
     let juntas = app.juntas;
-    // Com mais de um, a primeira linha é a de todos.
-    let antes = usize::from(da_empresa.len() > 1);
+    let procura = app
+        .empresa
+        .as_ref()
+        .is_some_and(|c| (app.config).falta_procurar_filiais(&c.cnpj, Local::now().date_naive()));
+    let quantos = match (da_empresa.len(), procura) {
+        (0 | 1, true) => "Procura no Portal".into(),
+        (0 | 1, false) => "Nenhuma filial achada".into(),
+        (n, _) => format!("{n} CNPJs"),
+    };
+    /// A primeira linha é a de todos.
+    const ANTES: usize = 1;
     let (Some(janela), Some(atual)) = (&mut app.filiais, &app.empresa) else {
         return;
     };
@@ -47,7 +57,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
             ui.set_width(600.0);
             ui.spacing_mut().item_spacing.y = 6.0;
             texto(ui, "Matriz e filiais", media(23.0), c.texto);
-            let detalhe = "O Portal separa as notas por CNPJ. Baixe todos juntos ou escolha um.";
+            let detalhe = "O programa procura as filiais no Portal e baixa todas juntas, cada uma na sua pasta.";
             texto(ui, detalhe, normal(13.0), c.texto_secundario);
             ui.add_space(12.0);
 
@@ -59,16 +69,16 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
             clicado = ScrollArea::vertical()
                 .max_height(ALTURA_DA_LISTA)
                 .show(ui, |ui| {
-                    tabela(ui, &colunas, antes + da_empresa.len(), true, |i| {
+                    tabela(ui, &colunas, ANTES + da_empresa.len(), true, |i| {
                         let marca = |sim| Celula::Texto(if sim { "Escolhido" } else { "" }.into());
-                        if i < antes {
+                        if i < ANTES {
                             return vec![
-                                Celula::Nome("Todos juntos".into()),
-                                Celula::Texto(format!("{} CNPJs", da_empresa.len())),
+                                Celula::Nome("Matriz e filiais".into()),
+                                Celula::Texto(quantos.clone()),
                                 marca(juntas),
                             ];
                         }
-                        let cnpj = &da_empresa[i - antes].cnpj;
+                        let cnpj = &da_empresa[i - ANTES].cnpj;
                         vec![
                             Celula::Nome(cnpj.estabelecimento().unwrap_or_default()),
                             Celula::Mono(cnpj.formatado()),
@@ -79,7 +89,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
                 .inner;
 
             ui.add_space(12.0);
-            rotulo(ui, "Incluir filial");
+            rotulo(ui, "Incluir filial que não apareceu");
             let enter = ui
                 .allocate_ui_with_layout(
                     vec2(ui.available_width(), ALTURA_DO_BOTAO),
@@ -119,7 +129,7 @@ pub fn mostrar(app: &mut App, ui: &mut Ui) {
             );
         });
     if let Some(i) = clicado {
-        match i.checked_sub(antes) {
+        match i.checked_sub(ANTES) {
             Some(i) => app.escolheu_so(ui.ctx(), da_empresa[i].clone()),
             None => app.escolheu_todas(ui.ctx()),
         }
@@ -153,4 +163,80 @@ fn campo(ui: &mut Ui, janela: &mut Filiais) -> bool {
         janela.erro = None;
     }
     clicou || (campo.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)))
+}
+
+/// Pergunta feita antes do primeiro download da empresa.
+#[derive(Default)]
+pub struct Pergunta {
+    digitado: String,
+    erro: bool,
+    ja_abriu: bool,
+}
+
+/// Janela da pergunta, se estiver aberta. Imagem: `12-quantas-filiais.png`.
+pub fn perguntar(app: &mut App, ui: &mut Ui) {
+    let Some(pergunta) = &mut app.pergunta else {
+        return;
+    };
+    let c = cores(ui);
+    let mut resposta = None;
+    let mut cancelar = false;
+    let modal = Modal::new(Id::unique("quantas filiais"))
+        .backdrop_color(Color32::from_black_alpha(150))
+        .frame(moldura(ui).inner_margin(Margin::same(26)))
+        .show(ui.ctx(), |ui| {
+            ui.set_width(520.0);
+            ui.spacing_mut().item_spacing.y = 6.0;
+            let titulo = "Quantas filiais a empresa tem?";
+            texto(ui, titulo, media(23.0), c.texto);
+            let detalhe = "O programa para de procurar assim que achar todas. Só pergunta uma vez.";
+            texto(ui, detalhe, normal(13.0), c.texto_secundario);
+            ui.add_space(12.0);
+            let campo = ui.add(
+                TextEdit::singleline(&mut pergunta.digitado)
+                    .hint_text("Sem contar a matriz. Se não tiver, 0")
+                    .font(normal(15.0))
+                    .margin(Margin::symmetric(12, 12))
+                    .desired_width(f32::INFINITY),
+            );
+            if !pergunta.ja_abriu {
+                pergunta.ja_abriu = true;
+                campo.request_focus();
+            }
+            if campo.changed() {
+                pergunta.erro = false;
+            }
+            let enter = campo.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
+            if pergunta.erro {
+                texto(ui, "Digite só o número, como 3.", normal(13.0), c.erro);
+            } else {
+                nota_de_rodape(ui, "Se não souber, a procura leva cerca de meio minuto.");
+            }
+            ui.add_space(12.0);
+            ui.allocate_ui_with_layout(
+                vec2(ui.available_width(), ALTURA_DO_BOTAO),
+                Layout::right_to_left(Align::Center),
+                |ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    if Botao::novo("Continuar").principal().mostrar(ui) || enter {
+                        match pergunta.digitado.trim().parse() {
+                            Ok(quantas @ 0..=9998) => resposta = Some(Some(quantas)),
+                            _ => {
+                                pergunta.erro = true;
+                                pergunta.ja_abriu = false;
+                            }
+                        }
+                    }
+                    if Botao::novo("Não sei").mostrar(ui) {
+                        resposta = Some(None);
+                    }
+                    cancelar = Botao::novo("Cancelar").mostrar(ui);
+                },
+            );
+        });
+    if let Some(quantas) = resposta {
+        app.respondeu_quantas(ui.ctx(), quantas);
+    } else if cancelar || modal.should_close() {
+        app.pergunta = None;
+    }
 }

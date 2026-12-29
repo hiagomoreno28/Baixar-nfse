@@ -43,6 +43,7 @@ pub fn ler_nota(xml: &[u8]) -> Resultado<Nota> {
         chave: chave.to_string(),
         numero: texto_de(nfse, "nNFSe").ok_or_else(|| falta("nNFSe"))?,
         emissao: data(dps, "dhEmi")?,
+        dia_da_competencia: competencia,
         competencia: Competencia {
             ano: competencia.year(),
             mes: competencia.month(),
@@ -222,6 +223,8 @@ mod testes {
         assert_eq!(nota.chave.len(), 50);
         assert_eq!(nota.numero, "512");
         assert_eq!(nota.emissao, NaiveDate::from_ymd_opt(2026, 12, 2).unwrap());
+        let competencia = NaiveDate::from_ymd_opt(2026, 11, 30).unwrap();
+        assert_eq!(nota.dia_da_competencia, competencia);
         assert_eq!(nota.competencia.to_string(), "2026-11");
         assert_eq!(nota.prestador.nome, "Contábil Amostra S/S");
         assert_eq!(nota.prestador.documento.0, "99999006000100");

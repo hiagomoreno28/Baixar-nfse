@@ -61,6 +61,32 @@ fn separa_o_que_falta_e_o_que_difere() {
             ("91", Confere),
         ]
     );
+    // A cancelada que não foi lançada confere, mas não bateu com nenhuma linha do relatório.
+    let linhas = comparar(&notas, &lancamentos);
+    let bateram: Vec<&str> = linhas
+        .iter()
+        .filter(|l| l.chave_que_bateu().is_some())
+        .map(Linha::numero)
+        .collect();
+    assert_eq!(bateram, ["2026000000041"]);
+}
+
+#[test]
+fn lancada_pela_emissao_ou_pela_competencia_confere() {
+    let mut nota = nota("512", "Contábil Amostra S/S", 145_000);
+    nota.emissao = NaiveDate::from_ymd_opt(2026, 12, 4).unwrap();
+    nota.dia_da_competencia = dia(30);
+    let com_data = |data| Lancamento {
+        data: Some(data),
+        ..lancado("512", "CONTABIL AMOSTRA", 145_000, 1)
+    };
+    let situacao = |data| comparar(&[nota.clone()], &[com_data(data)])[0].comparacao;
+    assert_eq!(situacao(nota.emissao), Comparacao::Confere);
+    assert_eq!(situacao(dia(30)), Comparacao::Confere);
+    // Nem uma data nem a outra, mesmo que no meio das duas.
+    let no_meio = NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+    assert_eq!(situacao(no_meio), Comparacao::DataDiferente);
+    assert_eq!(dias_de_diferenca(&nota, &com_data(dia(29))), 1);
 }
 
 #[test]
